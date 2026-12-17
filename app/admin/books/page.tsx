@@ -9,6 +9,24 @@ import { Plus, Trash2, Edit3, BookOpen, Save, X, Download, CheckCircle, External
 import { ImageUploadField } from "@/components/admin/ImageUploadField";
 import { PdfUploadField } from "@/components/admin/PdfUploadField";
 
+const createEmptyBookForm = () => ({
+  titleHi: "",
+  titleEn: "",
+  authorHi: "साढौली धाम शोध पीठ",
+  authorEn: "Sadhauli Dham Research Cell",
+  descriptionHi: "",
+  descriptionEn: "",
+  category: "bitak_saheb" as Book["category"],
+  language: "hi" as Book["language"],
+  coverUrl: "/assets/logo-emblem.png",
+  pdfUrl: "/assets/shri-bitak-saheb.pdf",
+  pages: 200,
+  bookBlogHi: "",
+  bookBlogEn: "",
+  featured: false,
+  published: true,
+});
+
 export default function AdminBooksPage() {
   const { language } = useI18n();
   const isEn = language === "en";
@@ -21,23 +39,7 @@ export default function AdminBooksPage() {
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
-  const [form, setForm] = useState({
-    titleHi: "",
-    titleEn: "",
-    authorHi: "साढौली धाम शोध पीठ",
-    authorEn: "Sadhauli Dham Research Cell",
-    descriptionHi: "",
-    descriptionEn: "",
-    category: "bitak_saheb" as Book["category"],
-    language: "hi" as Book["language"],
-    coverUrl: "/assets/logo-emblem.png",
-    pdfUrl: "/assets/shri-bitak-saheb.pdf",
-    pages: 200,
-    bookBlogHi: "",
-    bookBlogEn: "",
-    featured: false,
-    published: true,
-  });
+  const [form, setForm] = useState(createEmptyBookForm);
 
   useEffect(() => {
     setBooks(store.getBooks());
@@ -79,11 +81,14 @@ export default function AdminBooksPage() {
         published: form.published,
       });
       const saveSuccess = await store.saveToStorage("prannath_books_v2", store.getBooks());
-      console.log("[Admin Books] Book updated successfully:", { id: editingId, saveSuccess });
       showToast(
-        isEn
-          ? `✓ Book "${form.titleEn || form.titleHi}" updated and saved to database!`
-          : `✓ पुस्तक "${form.titleHi}" डेटाबेस में सफलतापूर्वक सुरक्षित हो गई!`
+        saveSuccess
+          ? isEn
+            ? `✓ Book "${form.titleEn || form.titleHi}" updated and saved to server database!`
+            : `✓ पुस्तक "${form.titleHi}" सर्वर डेटाबेस में सुरक्षित हो गई!`
+          : isEn
+          ? "⚠️ Server database save failed! Check Cloudflare R2/KV bindings."
+          : "⚠️ सर्वर डेटाबेस में सेव नहीं हो सका!"
       );
       setHighlightedId(editingId);
       setEditingId(null);
@@ -107,12 +112,15 @@ export default function AdminBooksPage() {
       });
       savedId = created.id;
       const saveSuccess = await store.saveToStorage("prannath_books_v2", store.getBooks());
-      console.log("[Admin Books] New book created successfully:", { id: created.id, saveSuccess });
       setHighlightedId(created.id);
       showToast(
-        isEn
-          ? `✓ New Book "${form.titleEn || form.titleHi}" added and saved to database!`
-          : `✓ नई पुस्तक "${form.titleHi}" डेटाबेस में सफलतापूर्वक जुड़ गई!`
+        saveSuccess
+          ? isEn
+            ? `✓ New Book "${form.titleEn || form.titleHi}" added and saved to server database!`
+            : `✓ नई पुस्तक "${form.titleHi}" सर्वर डेटाबेस में जुड़ गई!`
+          : isEn
+          ? "⚠️ Server database save failed! Check Cloudflare R2/KV bindings."
+          : "⚠️ सर्वर डेटाबेस में सेव नहीं हो सका!"
       );
     }
 
@@ -167,14 +175,18 @@ export default function AdminBooksPage() {
     const title = deleteCandidate.titleHi || deleteCandidate.titleEn;
     setIsSaving(true);
     store.deleteBook(deleteCandidate.id);
-    await store.saveToStorage("prannath_books_v2", store.getBooks());
+    const ok = await store.saveToStorage("prannath_books_v2", store.getBooks());
     setBooks(store.getBooks());
     setIsSaving(false);
     setDeleteCandidate(null);
     showToast(
-      isEn
-        ? `✓ Book "${title}" deleted from database.`
-        : `✓ पुस्तक "${title}" डेटाबेस से सफलतापूर्वक हटा दी गई।`
+      ok
+        ? isEn
+          ? `✓ Book "${title}" deleted from server database.`
+          : `✓ पुस्तक "${title}" सर्वर डेटाबेस से हटा दी गई।`
+        : isEn
+        ? "⚠️ Failed to delete book from server database."
+        : "⚠️ सर्वर डेटाबेस से पुस्तक हटाने में त्रुटि!"
     );
   };
 
@@ -265,8 +277,14 @@ export default function AdminBooksPage() {
 
           <button
             onClick={() => {
-              setEditingId(null);
-              setShowAddForm(!showAddForm);
+              if (showAddForm) {
+                setShowAddForm(false);
+                setEditingId(null);
+              } else {
+                setEditingId(null);
+                setForm(createEmptyBookForm());
+                setShowAddForm(true);
+              }
             }}
             className="px-4 py-2 rounded-xl bg-gold-gradient text-on-gold text-xs font-bold flex items-center gap-1.5 shadow-gold-sm hover:scale-105 transition-transform"
           >
@@ -347,15 +365,17 @@ export default function AdminBooksPage() {
                 {isEn ? "Category *" : "श्रेणी *"}
               </label>
               <select
-                value={form.category}
+                value={
+                  form.category === "bitak_saheb" || form.category === "tartam_vani"
+                    ? form.category
+                    : "other"
+                }
                 onChange={(e) => setForm({ ...form, category: e.target.value as Book["category"] })}
                 className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none"
               >
                 <option value="bitak_saheb">{isEn ? "Shri Bitak Saheb" : "श्री बीतक साहेब"}</option>
-                <option value="tartam_vani">{isEn ? "Shri Tartam Vani" : "श्री तारतम वाणी"}</option>
-                <option value="commentary">{isEn ? "Commentary / Teeka" : "टीका एवं भाष्य"}</option>
-                <option value="biography">{isEn ? "Charitra / Biography" : "चरित्र व जीवन गाथा"}</option>
-                <option value="spiritual">{isEn ? "Spiritual / Other" : "आध्यात्मिक ज्ञान"}</option>
+                <option value="tartam_vani">{isEn ? "Tartam Vani" : "तारतम वाणी"}</option>
+                <option value="other">{isEn ? "Other Sacred Books" : "अन्य पावन पुस्तकें"}</option>
               </select>
             </div>
 
@@ -403,33 +423,65 @@ export default function AdminBooksPage() {
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-gold-700 mb-1">
-              {isEn ? "Short Summary / Overview (Hindi)" : "संक्षिप्त सारांश / परिचय (हिन्दी)"}
-            </label>
-            <textarea
-              rows={2}
-              value={form.descriptionHi}
-              onChange={(e) => setForm({ ...form, descriptionHi: e.target.value })}
-              placeholder="पुस्तक का संक्षिप्त परिचय..."
-              className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none font-devanagari resize-none"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Short Summary / Overview (Hindi)" : "संक्षिप्त सारांश / परिचय (हिन्दी)"}
+              </label>
+              <textarea
+                rows={2}
+                value={form.descriptionHi}
+                onChange={(e) => setForm({ ...form, descriptionHi: e.target.value })}
+                placeholder="पुस्तक का संक्षिप्त परिचय..."
+                className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none font-devanagari resize-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Short Summary / Overview (English)" : "संक्षिप्त सारांश (English)"}
+              </label>
+              <textarea
+                rows={2}
+                value={form.descriptionEn}
+                onChange={(e) => setForm({ ...form, descriptionEn: e.target.value })}
+                placeholder="Brief introduction to this scripture..."
+                className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none resize-none"
+              />
+            </div>
           </div>
 
-          {/* Book Blog / Review Editor (Admin requested feature) */}
-          <div className="p-4 rounded-xl bg-surface-sunk/70 border border-line space-y-2">
-            <label className="block text-xs font-bold text-amber-700">
-              {isEn
-                ? "Book Review / Little Blog (Write about this book) [Hindi]"
-                : "पुस्तक समीक्षा व परिचय ब्लॉग (एडमिन द्वारा पुस्तक पर विशेष लेख) [हिन्दी]"}
-            </label>
-            <textarea
-              rows={4}
-              value={form.bookBlogHi}
-              onChange={(e) => setForm({ ...form, bookBlogHi: e.target.value })}
-              placeholder="इस ग्रन्थ के महत्व, अध्ययन विधि एवं ऐतिहासिक प्रसंगों पर साधकों के मार्गदर्शन हेतु लेख लिखें..."
-              className="w-full p-2.5 rounded-xl bg-surface-sunk border border-line text-xs text-ink focus:border-gold-400 focus:outline-none font-devanagari leading-relaxed"
-            />
+          {/* Book Blog / Review Editor */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="p-4 rounded-xl bg-surface-sunk/70 border border-line space-y-2">
+              <label className="block text-xs font-bold text-amber-700">
+                {isEn
+                  ? "Book Review / Little Blog (Hindi)"
+                  : "पुस्तक समीक्षा व परिचय ब्लॉग [हिन्दी]"}
+              </label>
+              <textarea
+                rows={4}
+                value={form.bookBlogHi}
+                onChange={(e) => setForm({ ...form, bookBlogHi: e.target.value })}
+                placeholder="इस ग्रन्थ के महत्व, अध्ययन विधि एवं ऐतिहासिक प्रसंगों पर लेख लिखें..."
+                className="w-full p-2.5 rounded-xl bg-surface-sunk border border-line text-xs text-ink focus:border-gold-400 focus:outline-none font-devanagari leading-relaxed"
+              />
+            </div>
+
+            <div className="p-4 rounded-xl bg-surface-sunk/70 border border-line space-y-2">
+              <label className="block text-xs font-bold text-amber-700">
+                {isEn
+                  ? "Book Review / Little Blog (English)"
+                  : "पुस्तक समीक्षा ब्लॉग [English]"}
+              </label>
+              <textarea
+                rows={4}
+                value={form.bookBlogEn}
+                onChange={(e) => setForm({ ...form, bookBlogEn: e.target.value })}
+                placeholder="Write a concise spiritual overview or guide for English readers..."
+                className="w-full p-2.5 rounded-xl bg-surface-sunk border border-line text-xs text-ink focus:border-gold-400 focus:outline-none leading-relaxed"
+              />
+            </div>
           </div>
 
           <div className="flex items-center gap-3 pt-2">

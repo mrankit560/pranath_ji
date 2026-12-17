@@ -7,6 +7,9 @@ import { PersistentAudioPlayer } from "@/components/audio/PersistentAudioPlayer"
 import { StoreHydrator } from "@/components/common/StoreHydrator";
 import { SSR_STATE_ID, serializeSsrState, getLiveDatabaseSnapshot } from "@/lib/data/store";
 
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
 export const metadata: Metadata = {
   metadataBase: new URL("https://sadhaulidham.com"),
   title: {

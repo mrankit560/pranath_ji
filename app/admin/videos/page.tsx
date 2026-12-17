@@ -7,6 +7,21 @@ import { store } from "@/lib/data/store";
 import { Video } from "@/lib/data/types";
 import { useI18n } from "@/lib/i18n/context";
 import { Plus, Trash2, Edit3, Video as VideoIcon, Play, Radio, Sparkles, CheckCircle, X, ExternalLink } from "lucide-react";
+import { extractYouTubeId } from "@/lib/utils/youtube";
+
+const createEmptyVideoForm = () => ({
+  urlInput: "",
+  titleHi: "",
+  titleEn: "",
+  descriptionHi: "",
+  descriptionEn: "",
+  category: "satsang" as Video["category"],
+  speaker: "पूज्य संत वृंद, साढौली धाम",
+  duration: "45:00",
+  isLive: false,
+  featured: true,
+  published: true,
+});
 
 export default function AdminVideosPage() {
   const { language } = useI18n();
@@ -19,19 +34,7 @@ export default function AdminVideosPage() {
   const [deleteCandidate, setDeleteCandidate] = useState<Video | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
-  const [form, setForm] = useState({
-    urlInput: "",
-    titleHi: "",
-    titleEn: "",
-    descriptionHi: "",
-    descriptionEn: "",
-    category: "satsang" as Video["category"],
-    speaker: "पूज्य संत वृंद, साढौली धाम",
-    duration: "45:00",
-    isLive: false,
-    featured: true,
-    published: true,
-  });
+  const [form, setForm] = useState(createEmptyVideoForm);
 
   useEffect(() => {
     setVideos(store.getVideos());
@@ -46,12 +49,6 @@ export default function AdminVideosPage() {
     setTimeout(() => {
       setToastMessage(null);
     }, 4000);
-  };
-
-  const extractYouTubeId = (url: string) => {
-    const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=)([^#&?]*).*/;
-    const match = url.match(regExp);
-    return match && match[2].length === 11 ? match[2] : url;
   };
 
   const handleAddVideo = async (e: React.FormEvent) => {
@@ -75,11 +72,15 @@ export default function AdminVideosPage() {
         published: form.published,
         isLive: form.isLive,
       });
-      await store.saveToStorage("prannath_videos_v2", store.getVideos());
+      const ok = await store.saveToStorage("prannath_videos_v2", store.getVideos());
       showToast(
-        isEn
-          ? `✓ Video "${form.titleEn || form.titleHi}" updated and saved to database!`
-          : `✓ सत्संग वीडियो "${form.titleHi}" डेटाबेस में अपडेट हो गया!`
+        ok
+          ? isEn
+            ? `✓ Video "${form.titleEn || form.titleHi}" updated and saved to server database!`
+            : `✓ सत्संग वीडियो "${form.titleHi}" सर्वर डेटाबेस में अपडेट हो गया!`
+          : isEn
+          ? "⚠️ Server database save failed! Check Cloudflare R2/KV bindings."
+          : "⚠️ सर्वर डेटाबेस में सेव नहीं हो सका!"
       );
       setEditingId(null);
     } else {
@@ -97,11 +98,15 @@ export default function AdminVideosPage() {
         published: form.published,
         isLive: form.isLive,
       });
-      await store.saveToStorage("prannath_videos_v2", store.getVideos());
+      const ok = await store.saveToStorage("prannath_videos_v2", store.getVideos());
       showToast(
-        isEn
-          ? `✓ Video "${form.titleEn || form.titleHi}" added and saved to database!`
-          : `✓ सत्संग वीडियो "${form.titleHi}" डेटाबेस में सुरक्षित हो गया!`
+        ok
+          ? isEn
+            ? `✓ Video "${form.titleEn || form.titleHi}" added and saved to server database!`
+            : `✓ सत्संग वीडियो "${form.titleHi}" सर्वर डेटाबेस में सुरक्षित हो गया!`
+          : isEn
+          ? "⚠️ Server database save failed! Check Cloudflare R2/KV bindings."
+          : "⚠️ सर्वर डेटाबेस में सेव नहीं हो सका!"
       );
     }
 
@@ -147,14 +152,18 @@ export default function AdminVideosPage() {
     const title = deleteCandidate.titleHi || deleteCandidate.titleEn;
     setIsSaving(true);
     store.deleteVideo(deleteCandidate.id);
-    await store.saveToStorage("prannath_videos_v2", store.getVideos());
+    const ok = await store.saveToStorage("prannath_videos_v2", store.getVideos());
     setVideos(store.getVideos());
     setIsSaving(false);
     setDeleteCandidate(null);
     showToast(
-      isEn
-        ? `✓ Video "${title}" deleted from database.`
-        : `✓ वीडियो "${title}" डेटाबेस से हटा दिया गया।`
+      ok
+        ? isEn
+          ? `✓ Video "${title}" deleted from server database.`
+          : `✓ वीडियो "${title}" सर्वर डेटाबेस से हटा दिया गया।`
+        : isEn
+        ? "⚠️ Failed to delete video from server database."
+        : "⚠️ सर्वर डेटाबेस से वीडियो हटाने में त्रुटि!"
     );
   };
 
@@ -243,7 +252,16 @@ export default function AdminVideosPage() {
           </Link>
 
           <button
-            onClick={() => setShowAddForm(!showAddForm)}
+            onClick={() => {
+              if (showAddForm) {
+                setShowAddForm(false);
+                setEditingId(null);
+              } else {
+                setEditingId(null);
+                setForm(createEmptyVideoForm());
+                setShowAddForm(true);
+              }
+            }}
             className="px-4 py-2 rounded-xl bg-gold-gradient text-on-gold text-xs font-bold flex items-center gap-1.5 shadow-gold-sm hover:scale-105 transition-transform"
           >
             <Plus className="w-4 h-4" />
@@ -319,14 +337,16 @@ export default function AdminVideosPage() {
                 {isEn ? "Category *" : "श्रेणी *"}
               </label>
               <select
-                value={form.category}
+                value={form.category === "vani_gayan" ? "vaniGayan" : form.category}
                 onChange={(e) => setForm({ ...form, category: e.target.value as Video["category"] })}
                 className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none"
               >
-                <option value="satsang">{isEn ? "Satsang & Pravachan" : "सत्संग एवं प्रवचन"}</option>
-                <option value="vani_gayan">{isEn ? "Vani Gayan & Bhajans" : "वाणी गायन व भजन"}</option>
+                <option value="satsang">{isEn ? "Satsang" : "सत्संग"}</option>
+                <option value="pravachan">{isEn ? "Pravachan & Katha" : "प्रवचन एवं कथा"}</option>
+                <option value="vaniGayan">{isEn ? "Vani Gayan" : "वाणी गायन"}</option>
+                <option value="bhajan">{isEn ? "Bhajan" : "भजन"}</option>
+                <option value="meditation">{isEn ? "Meditation" : "ध्यान"}</option>
                 <option value="darshan">{isEn ? "Ashram & Dham Darshan" : "आश्रम व धाम दर्शन"}</option>
-                <option value="katha">{isEn ? "Bitak Katha" : "बीतक कथा"}</option>
               </select>
             </div>
 
@@ -351,6 +371,34 @@ export default function AdminVideosPage() {
                 value={form.duration}
                 onChange={(e) => setForm({ ...form, duration: e.target.value })}
                 className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none font-mono"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Description (Hindi)" : "विवरण (हिन्दी)"}
+              </label>
+              <textarea
+                rows={2}
+                value={form.descriptionHi}
+                onChange={(e) => setForm({ ...form, descriptionHi: e.target.value })}
+                placeholder="सत्संग वीडियो का संक्षिप्त विवरण..."
+                className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none font-devanagari resize-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Description (English)" : "विवरण (English)"}
+              </label>
+              <textarea
+                rows={2}
+                value={form.descriptionEn}
+                onChange={(e) => setForm({ ...form, descriptionEn: e.target.value })}
+                placeholder="Brief description of this video discourse..."
+                className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none resize-none"
               />
             </div>
           </div>

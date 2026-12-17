@@ -13,7 +13,6 @@ import {
   Video,
   Flower2,
   Calendar,
-  FileText,
   Settings,
   LogOut,
   Sparkles,
@@ -123,18 +122,6 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                 ? "Admin login session is required to access the CMS."
                 : "एडमिन CMS पोर्टल में प्रवेश हेतु सक्रिय लॉगिन सत्र आवश्यक है।"}
             </p>
-          </div>
-
-          <div className="p-3 rounded-2xl bg-surface-sunk/80 border border-line text-left text-xs space-y-1">
-            <div className="text-[11px] font-bold text-gold-700 uppercase">
-              {isEn ? "Default Admin Credentials:" : "डिफ़ॉल्ट एडमिन क्रेडेंशियल्स:"}
-            </div>
-            <div className="text-ink/80 font-mono text-[11px]">
-              {isEn ? "Username:" : "यूज़रनेम:"} <span className="text-gold-800 font-bold">admin</span>
-            </div>
-            <div className="text-ink/80 font-mono text-[11px]">
-              {isEn ? "Password:" : "पासवर्ड:"} <span className="text-gold-800 font-bold">admin123</span>
-            </div>
           </div>
 
           <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-2">

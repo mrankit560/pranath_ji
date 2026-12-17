@@ -20,6 +20,21 @@ import {
 import { ImageUploadField } from "@/components/admin/ImageUploadField";
 import { RichTextEditor } from "@/components/admin/RichTextEditor";
 
+const createEmptyPrannathForm = () => ({
+  titleHi: "",
+  titleEn: "",
+  summaryHi: "",
+  summaryEn: "",
+  contentHi: "",
+  contentEn: "",
+  featuredImage: "/assets/satguru-vani.jpg",
+  author: "साढौली धाम शोध परिषद",
+  category: "prannath-ji",
+  subCategory: "जीवन प्रसंग",
+  tags: "प्राणनाथ जी, जीवनी, तारतम वाणी",
+  readTime: "5 min read",
+});
+
 export default function AdminPrannathJiPage() {
   const { language } = useI18n();
   const isEn = language === "en";
@@ -35,19 +50,7 @@ export default function AdminPrannathJiPage() {
   const [activeTab, setActiveTab] = useState<"hi" | "en">("hi");
   const [showLivePreview, setShowLivePreview] = useState(false);
 
-  const [form, setForm] = useState({
-    titleHi: "",
-    titleEn: "",
-    summaryHi: "",
-    summaryEn: "",
-    contentHi: "",
-    contentEn: "",
-    featuredImage: "/assets/satguru-vani.jpg",
-    author: "साढौली धाम शोध परिषद",
-    category: "prannath-ji",
-    tags: "प्राणनाथ जी, जीवनी, तारतम वाणी",
-    readTime: "5 min read",
-  });
+  const [form, setForm] = useState(createEmptyPrannathForm);
 
   useEffect(() => {
     setArticles(store.getPrannathArticles());
@@ -76,7 +79,14 @@ export default function AdminPrannathJiPage() {
     }
 
     setIsSaving(true);
-    const tagArray = form.tags.split(",").map((t) => t.trim()).filter(Boolean);
+    const rawTags = form.tags.split(",").map((t) => t.trim()).filter(Boolean);
+    const subCats = ["जीवन प्रसंग", "बीतक इतिहास", "तत्व दर्शन"];
+    const tagArray = Array.from(
+      new Set([
+        form.subCategory,
+        ...rawTags.filter((t) => !subCats.includes(t) || t === form.subCategory),
+      ])
+    ).filter(Boolean);
 
     // Auto-generate card summary if empty
     const plainTextHi = form.contentHi.replace(/<[^>]+>/g, "").trim();
@@ -84,6 +94,7 @@ export default function AdminPrannathJiPage() {
     const autoSummaryHi = form.summaryHi.trim() || plainTextHi.slice(0, 160) + "...";
     const autoSummaryEn = form.summaryEn.trim() || (plainTextEn ? plainTextEn.slice(0, 160) + "..." : "");
 
+    let ok = false;
     if (editingId) {
       store.updateArticle(editingId, {
         titleHi: form.titleHi,
@@ -98,9 +109,17 @@ export default function AdminPrannathJiPage() {
         tags: tagArray,
         readTime: form.readTime,
       });
-      await store.saveToStorage("prannath_articles_v2", store.getArticles());
-      showToast(isEn ? "✓ Article updated and saved to database!" : "✓ लेख डेटाबेस में अपडेट हो गया!");
-      setEditingId(null);
+      ok = await store.saveToStorage("prannath_articles_v2", store.getArticles());
+      showToast(
+        ok
+          ? isEn
+            ? "✓ Article updated and saved to server database!"
+            : "✓ लेख सर्वर डेटाबेस में अपडेट हो गया!"
+          : isEn
+          ? "⚠️ Server database save failed!"
+          : "⚠️ सर्वर डेटाबेस में सेव नहीं हो सका!"
+      );
+      if (ok) setEditingId(null);
     } else {
       store.addArticle({
         titleHi: form.titleHi,
@@ -117,30 +136,30 @@ export default function AdminPrannathJiPage() {
         readTime: form.readTime,
         status: "published",
       });
-      await store.saveToStorage("prannath_articles_v2", store.getArticles());
-      showToast(isEn ? "✓ New Article added and saved to database!" : "✓ नया लेख डेटाबेस में जुड़ गया!");
+      ok = await store.saveToStorage("prannath_articles_v2", store.getArticles());
+      showToast(
+        ok
+          ? isEn
+            ? "✓ New Article added and saved to server database!"
+            : "✓ नया लेख सर्वर डेटाबेस में जुड़ गया!"
+          : isEn
+          ? "⚠️ Server database save failed!"
+          : "⚠️ सर्वर डेटाबेस में सेव नहीं हो सका!"
+      );
     }
 
     setArticles(store.getPrannathArticles());
     setIsSaving(false);
+    if (!ok) return;
     setShowAddForm(false);
     setShowLivePreview(false);
-    setForm({
-      titleHi: "",
-      titleEn: "",
-      summaryHi: "",
-      summaryEn: "",
-      contentHi: "",
-      contentEn: "",
-      featuredImage: "/assets/satguru-vani.jpg",
-      author: "साढौली धाम शोध परिषद",
-      category: "prannath-ji",
-      tags: "प्राणनाथ जी, जीवनी, तारतम वाणी",
-      readTime: "5 min read",
-    });
+    setForm(createEmptyPrannathForm());
   };
 
   const handleEdit = (art: Article) => {
+    const subCats = ["जीवन प्रसंग", "बीतक इतिहास", "तत्व दर्शन"];
+    const matchedSub =
+      (art.tags || []).find((t) => subCats.includes(t)) || "जीवन प्रसंग";
     setEditingId(art.id);
     setForm({
       titleHi: art.titleHi || "",
@@ -152,6 +171,7 @@ export default function AdminPrannathJiPage() {
       featuredImage: art.featuredImage || "/assets/sadhauli-mandir.jpg",
       author: art.author || "साढौली धाम शोध परिषद",
       category: "prannath-ji",
+      subCategory: matchedSub,
       tags: art.tags ? art.tags.join(", ") : "",
       readTime: art.readTime || "5 min read",
     });
@@ -164,11 +184,19 @@ export default function AdminPrannathJiPage() {
     if (!deleteCandidate) return;
     setIsSaving(true);
     store.deleteArticle(deleteCandidate.id);
-    await store.saveToStorage("prannath_articles_v2", store.getArticles());
+    const ok = await store.saveToStorage("prannath_articles_v2", store.getArticles());
     setArticles(store.getPrannathArticles());
     setIsSaving(false);
     setDeleteCandidate(null);
-    showToast(isEn ? "✓ Article deleted from database." : "✓ लेख डेटाबेस से हटा दिया गया।");
+    showToast(
+      ok
+        ? isEn
+          ? "✓ Article deleted from server database."
+          : "✓ लेख सर्वर डेटाबेस से हटा दिया गया।"
+        : isEn
+        ? "⚠️ Failed to delete article from server database."
+        : "⚠️ सर्वर डेटाबेस से लेख हटाने में त्रुटि!"
+    );
   };
 
   return (
@@ -247,8 +275,14 @@ export default function AdminPrannathJiPage() {
 
           <button
             onClick={() => {
-              setEditingId(null);
-              setShowAddForm(!showAddForm);
+              if (showAddForm) {
+                setShowAddForm(false);
+                setEditingId(null);
+              } else {
+                setEditingId(null);
+                setForm(createEmptyPrannathForm());
+                setShowAddForm(true);
+              }
               setShowLivePreview(false);
             }}
             className="px-4 py-2 rounded-xl bg-gold-gradient text-on-gold text-xs font-bold flex items-center gap-1.5 shadow-gold-sm hover:scale-105 transition-transform"
@@ -321,8 +355,20 @@ export default function AdminPrannathJiPage() {
             </div>
           </div>
 
-          {/* Author, Read Time, Tags */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          {/* Author, Topic Filter, Read Time, Tags */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">{isEn ? "Section Filter Tab" : "श्रेणी फ़िल्टर (टैब)"}</label>
+              <select
+                value={form.subCategory}
+                onChange={(e) => setForm({ ...form, subCategory: e.target.value })}
+                className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none"
+              >
+                <option value="जीवन प्रसंग">{isEn ? "Life Episodes (जीवन प्रसंग)" : "जीवन प्रसंग"}</option>
+                <option value="बीतक इतिहास">{isEn ? "Bitak History (बीतक इतिहास)" : "बीतक इतिहास"}</option>
+                <option value="तत्व दर्शन">{isEn ? "Philosophy (तत्व दर्शन)" : "तत्व दर्शन"}</option>
+              </select>
+            </div>
             <div>
               <label className="block text-xs font-semibold text-gold-700 mb-1">{isEn ? "Author" : "लेखक / शोध परिषद"}</label>
               <input

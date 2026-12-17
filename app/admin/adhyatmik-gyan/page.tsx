@@ -34,6 +34,20 @@ const DEFAULT_CATEGORIES = [
   "प्रेम व सेवा",
 ];
 
+const createEmptyAdhyatmikForm = () => ({
+  titleHi: "",
+  titleEn: "",
+  summaryHi: "",
+  summaryEn: "",
+  contentHi: "",
+  contentEn: "",
+  featuredImage: "/assets/paramdham-mandala.png",
+  author: "आध्यात्मिक परिषद, साढौली धाम",
+  category: "तत्व ज्ञान",
+  tags: "ब्रह्मज्ञान, आत्मज्ञान, साधना",
+  readTime: "6 min read",
+});
+
 export default function AdminAdhyatmikGyanPage() {
   const { language } = useI18n();
   const isEn = language === "en";
@@ -53,19 +67,7 @@ export default function AdminAdhyatmikGyanPage() {
   const [customCategoryInput, setCustomCategoryInput] = useState("");
   const [isAddingCustomCategory, setIsAddingCustomCategory] = useState(false);
 
-  const [form, setForm] = useState({
-    titleHi: "",
-    titleEn: "",
-    summaryHi: "",
-    summaryEn: "",
-    contentHi: "",
-    contentEn: "",
-    featuredImage: "/assets/paramdham-mandala.png",
-    author: "आध्यात्मिक परिषद, साढौली धाम",
-    category: "तत्व ज्ञान",
-    tags: "ब्रह्मज्ञान, आत्मज्ञान, साधना",
-    readTime: "6 min read",
-  });
+  const [form, setForm] = useState(createEmptyAdhyatmikForm);
 
   useEffect(() => {
     setBlogs(store.getAdhyatmikBlogs());
@@ -113,6 +115,7 @@ export default function AdminAdhyatmikGyanPage() {
     const autoSummaryHi = form.summaryHi.trim() || plainTextHi.slice(0, 160) + "...";
     const autoSummaryEn = form.summaryEn.trim() || (plainTextEn ? plainTextEn.slice(0, 160) + "..." : "");
 
+    let ok = false;
     if (editingId) {
       store.updateArticle(editingId, {
         titleHi: form.titleHi,
@@ -127,9 +130,17 @@ export default function AdminAdhyatmikGyanPage() {
         tags: tagArray,
         readTime: form.readTime,
       });
-      await store.saveToStorage("prannath_articles_v2", store.getArticles());
-      showToast(isEn ? "✓ Blog updated and saved to database!" : "✓ आलेख डेटाबेस में अपडेट हो गया!");
-      setEditingId(null);
+      ok = await store.saveToStorage("prannath_articles_v2", store.getArticles());
+      showToast(
+        ok
+          ? isEn
+            ? "✓ Blog updated and saved to server database!"
+            : "✓ आलेख सर्वर डेटाबेस में अपडेट हो गया!"
+          : isEn
+          ? "⚠️ Server database save failed!"
+          : "⚠️ सर्वर डेटाबेस में सेव नहीं हो सका!"
+      );
+      if (ok) setEditingId(null);
     } else {
       store.addArticle({
         titleHi: form.titleHi,
@@ -146,27 +157,24 @@ export default function AdminAdhyatmikGyanPage() {
         readTime: form.readTime,
         status: "published",
       });
-      await store.saveToStorage("prannath_articles_v2", store.getArticles());
-      showToast(isEn ? "✓ New Blog published and saved to database!" : "✓ नया आलेख डेटाबेस में जुड़ गया!");
+      ok = await store.saveToStorage("prannath_articles_v2", store.getArticles());
+      showToast(
+        ok
+          ? isEn
+            ? "✓ New Blog published and saved to server database!"
+            : "✓ नया आलेख सर्वर डेटाबेस में जुड़ गया!"
+          : isEn
+          ? "⚠️ Server database save failed!"
+          : "⚠️ सर्वर डेटाबेस में सेव नहीं हो सका!"
+      );
     }
 
     setBlogs(store.getAdhyatmikBlogs());
     setIsSaving(false);
+    if (!ok) return;
     setShowAddForm(false);
     setShowLivePreview(false);
-    setForm({
-      titleHi: "",
-      titleEn: "",
-      summaryHi: "",
-      summaryEn: "",
-      contentHi: "",
-      contentEn: "",
-      featuredImage: "/assets/paramdham-mandala.png",
-      author: "आध्यात्मिक परिषद, साढौली धाम",
-      category: "तत्व ज्ञान",
-      tags: "ब्रह्मज्ञान, आत्मज्ञान, साधना",
-      readTime: "6 min read",
-    });
+    setForm(createEmptyAdhyatmikForm());
   };
 
   const handleEdit = (blog: Article) => {
@@ -193,11 +201,19 @@ export default function AdminAdhyatmikGyanPage() {
     if (!deleteCandidate) return;
     setIsSaving(true);
     store.deleteArticle(deleteCandidate.id);
-    await store.saveToStorage("prannath_articles_v2", store.getArticles());
+    const ok = await store.saveToStorage("prannath_articles_v2", store.getArticles());
     setBlogs(store.getAdhyatmikBlogs());
     setIsSaving(false);
     setDeleteCandidate(null);
-    showToast(isEn ? "✓ Blog deleted from database." : "✓ आलेख डेटाबेस से हटा दिया गया।");
+    showToast(
+      ok
+        ? isEn
+          ? "✓ Blog deleted from server database."
+          : "✓ आलेख सर्वर डेटाबेस से हटा दिया गया।"
+        : isEn
+        ? "⚠️ Failed to delete blog from server database."
+        : "⚠️ सर्वर डेटाबेस से आलेख हटाने में त्रुटि!"
+    );
   };
 
   const handleAddCustomCategory = () => {
@@ -284,8 +300,14 @@ export default function AdminAdhyatmikGyanPage() {
 
           <button
             onClick={() => {
-              setEditingId(null);
-              setShowAddForm(!showAddForm);
+              if (showAddForm) {
+                setShowAddForm(false);
+                setEditingId(null);
+              } else {
+                setEditingId(null);
+                setForm(createEmptyAdhyatmikForm());
+                setShowAddForm(true);
+              }
               setShowLivePreview(false);
             }}
             className="px-4 py-2 rounded-xl bg-gold-gradient text-on-gold text-xs font-bold flex items-center gap-1.5 shadow-gold-sm hover:scale-105 transition-transform"

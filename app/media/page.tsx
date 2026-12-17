@@ -59,11 +59,19 @@ export default function MediaPage() {
     { id: "vaniGayan", label: isEn ? "Vani Gayan" : "वाणी गायन" },
     { id: "bhajan", label: isEn ? "Bhajan" : "भजन" },
     { id: "meditation", label: isEn ? "Meditation" : "ध्यान" },
+    { id: "darshan", label: isEn ? "Dham Darshan" : "धाम दर्शन" },
   ];
 
   const filteredVideos = videos.filter((video) => {
+    if (video.published === false) return false;
+    const normalizedCat =
+      video.category === "vani_gayan"
+        ? "vaniGayan"
+        : video.category === "katha"
+        ? "pravachan"
+        : video.category;
     const matchesCategory =
-      selectedCategory === "all" || video.category === selectedCategory;
+      selectedCategory === "all" || normalizedCat === selectedCategory;
     const title = (isEn ? video.titleEn : video.titleHi) || "";
     const speaker = video.speaker || "";
     const q = searchQuery.toLowerCase();

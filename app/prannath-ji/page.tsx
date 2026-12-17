@@ -49,7 +49,9 @@ export default function PrannathJiPage() {
 
   const filteredArticles = articles.filter((art) => {
     const matchesCategory =
-      selectedCategory === "all" || art.category === selectedCategory;
+      selectedCategory === "all" ||
+      art.category === selectedCategory ||
+      (Array.isArray(art.tags) && art.tags.includes(selectedCategory));
     const title = (isEn ? art.titleEn || art.titleHi : art.titleHi) || "";
     const author = art.author || "";
     const q = searchQuery.toLowerCase();

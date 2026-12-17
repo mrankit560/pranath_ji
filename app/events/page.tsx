@@ -19,7 +19,11 @@ import {
   CheckCircle2,
   Camera,
 } from "lucide-react";
-import { formatEventDateRangeSafe } from "@/lib/utils/dateUtils";
+import {
+  formatEventDateRangeSafe,
+  getLocalStartOfDayMs,
+  getLocalEndOfDayMs,
+} from "@/lib/utils/dateUtils";
 
 export default function EventsPage() {
   const { t, language } = useI18n();
@@ -51,12 +55,16 @@ export default function EventsPage() {
 
     const updateTiming = () => {
       const now = Date.now();
-      const start = new Date(nextEvent.startAt).getTime();
-      const end = nextEvent.endAt ? new Date(nextEvent.endAt).getTime() : start + 6 * 3600 * 1000;
+      const start =
+        getLocalStartOfDayMs(nextEvent.startAt) ??
+        new Date(nextEvent.startAt).getTime();
+      const end =
+        getLocalEndOfDayMs(nextEvent.endAt || nextEvent.startAt) ??
+        start + 24 * 3600 * 1000;
 
-      if (now >= start && now <= end) {
+      if (nextEvent.status === "live" || (now >= start && now <= end)) {
         setTiming({ status: "live", timeLeft: null });
-      } else if (now > end) {
+      } else if (nextEvent.status === "completed" || now > end) {
         setTiming({ status: "ended", timeLeft: null });
       } else {
         const diff = Math.max(0, start - now);
@@ -75,7 +83,7 @@ export default function EventsPage() {
     updateTiming();
     const interval = setInterval(updateTiming, 1000);
     return () => clearInterval(interval);
-  }, [nextEvent]);
+  }, [nextEvent, mounted]);
 
   const filteredEvents = events.filter(
     (e) => selectedFilter === "all" || e.eventType === selectedFilter
@@ -195,6 +203,7 @@ export default function EventsPage() {
             {[
               { id: "all", label: isEn ? "All Events" : "सभी कार्यक्रम" },
               { id: "festival", label: isEn ? "Festivals" : "उत्सव एवं महोत्सव" },
+              { id: "discourse", label: isEn ? "Katha & Discourse" : "बीतक कथा / प्रवचन" },
               { id: "satsang", label: isEn ? "Satsang & Katha" : "सत्संग व कथा" },
               { id: "meditation", label: isEn ? "Meditation Retreat" : "ध्यान शिविर" },
             ].map((f) => (
@@ -220,12 +229,17 @@ export default function EventsPage() {
         {/* Events Cards */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredEvents.map((event) => {
-            const startDate = new Date(event.startAt);
             const now = Date.now();
-            const start = startDate.getTime();
-            const end = event.endAt ? new Date(event.endAt).getTime() : start + 6 * 3600 * 1000;
-            const isLive = now >= start && now <= end;
-            const isEnded = now > end;
+            const start =
+              getLocalStartOfDayMs(event.startAt) ??
+              new Date(event.startAt).getTime();
+            const end =
+              getLocalEndOfDayMs(event.endAt || event.startAt) ??
+              start + 24 * 3600 * 1000;
+            const isLive =
+              event.status === "live" ||
+              (event.status !== "completed" && now >= start && now <= end);
+            const isEnded = event.status === "completed" || (!isLive && now > end);
 
             return (
               <div

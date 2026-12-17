@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { store } from "@/lib/data/store";
 import { useI18n } from "@/lib/i18n/context";
@@ -9,7 +9,6 @@ import {
   Video,
   Flower2,
   Calendar,
-  FileText,
   MapPin,
   Plus,
   Sparkles,
@@ -23,46 +22,90 @@ export default function AdminDashboardPage() {
   const isEn = language === "en";
 
   const [books, setBooks] = useState(store.getBooks());
-  const [prannathArticles, setPrannathArticles] = useState(store.getPrannathArticles());
-  const [adhyatmikBlogs, setAdhyatmikBlogs] = useState(store.getAdhyatmikBlogs());
+  const [prannathArticles, setPrannathArticles] = useState(
+    store.getPrannathArticles()
+  );
+  const [adhyatmikBlogs, setAdhyatmikBlogs] = useState(
+    store.getAdhyatmikBlogs()
+  );
   const [videos, setVideos] = useState(store.getVideos());
   const [events, setEvents] = useState(store.getEvents());
   const [dhams, setDhams] = useState(store.getDhams());
+  const [chitwaniArticles, setChitwaniArticles] = useState(
+    store.getChitwaniArticles()
+  );
   const [chitwaniBooks, setChitwaniBooks] = useState(store.getChitwaniBooks());
+  const [chitwaniVideos, setChitwaniVideos] = useState(
+    store.getChitwaniVideos()
+  );
 
-  const [thought, setThought] = useState(store.getDailyThought());
-  const [editQuoteHi, setEditQuoteHi] = useState(thought.quoteHi);
-  const [editQuoteEn, setEditQuoteEn] = useState(thought.quoteEn);
-  const [isSavedQuote, setIsSavedQuote] = useState(false);
+  const initialThought = store.getDailyThought();
+  const [editQuoteHi, setEditQuoteHi] = useState(initialThought.quoteHi);
+  const [editQuoteEn, setEditQuoteEn] = useState(initialThought.quoteEn);
+  const [editAuthorHi, setEditAuthorHi] = useState(initialThought.authorHi);
+  const [editAuthorEn, setEditAuthorEn] = useState(initialThought.authorEn);
+  const [editSourceHi, setEditSourceHi] = useState(initialThought.sourceHi || "");
+  const [editSourceEn, setEditSourceEn] = useState(initialThought.sourceEn || "");
+  const [quoteStatus, setQuoteStatus] = useState<"idle" | "saved" | "error">("idle");
+  const [isSavingThought, setIsSavingThought] = useState(false);
+  const thoughtDirtyRef = useRef(false);
 
   useEffect(() => {
-    const unsub = store.subscribe(() => {
+    const syncAll = () => {
       setBooks(store.getBooks());
       setPrannathArticles(store.getPrannathArticles());
       setAdhyatmikBlogs(store.getAdhyatmikBlogs());
       setVideos(store.getVideos());
       setEvents(store.getEvents());
       setDhams(store.getDhams());
+      setChitwaniArticles(store.getChitwaniArticles());
       setChitwaniBooks(store.getChitwaniBooks());
-      setThought(store.getDailyThought());
-    });
+      setChitwaniVideos(store.getChitwaniVideos());
+
+      if (!thoughtDirtyRef.current) {
+        const latestThought = store.getDailyThought();
+        setEditQuoteHi(latestThought.quoteHi);
+        setEditQuoteEn(latestThought.quoteEn);
+        setEditAuthorHi(latestThought.authorHi);
+        setEditAuthorEn(latestThought.authorEn);
+        setEditSourceHi(latestThought.sourceHi || "");
+        setEditSourceEn(latestThought.sourceEn || "");
+      }
+    };
+
+    syncAll();
+    const unsub = store.subscribe(syncAll);
     return () => unsub();
   }, []);
-
-  const [isSavingThought, setIsSavingThought] = useState(false);
 
   const handleSaveThought = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSavingThought(true);
+    setQuoteStatus("idle");
     store.updateDailyThought({
       quoteHi: editQuoteHi,
       quoteEn: editQuoteEn,
+      authorHi: editAuthorHi,
+      authorEn: editAuthorEn,
+      sourceHi: editSourceHi,
+      sourceEn: editSourceEn,
     });
-    await store.saveToStorage("prannath_thought_v2", store.getDailyThought());
+    const ok = await store.saveToStorage(
+      "prannath_thought_v2",
+      store.getDailyThought()
+    );
     setIsSavingThought(false);
-    setIsSavedQuote(true);
-    setTimeout(() => setIsSavedQuote(false), 2500);
+    if (ok) {
+      thoughtDirtyRef.current = false;
+      setQuoteStatus("saved");
+      setTimeout(() => setQuoteStatus("idle"), 2500);
+    } else {
+      setQuoteStatus("error");
+    }
   };
+
+  const meditationTotal =
+    chitwaniArticles.length + chitwaniBooks.length + chitwaniVideos.length;
 
   const statCards = [
     {
@@ -95,7 +138,7 @@ export default function AdminDashboardPage() {
     },
     {
       label: isEn ? "Meditation" : "ध्यान साधना",
-      count: chitwaniBooks.length,
+      count: meditationTotal,
       icon: Flower2,
       color: "text-purple-700",
       href: "/admin/meditation",
@@ -123,15 +166,17 @@ export default function AdminDashboardPage() {
         <div>
           <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-gold-500/15 border border-gold-400/45 text-gold-700 text-[10px] font-bold uppercase tracking-wider mb-1">
             <Sparkles className="w-3 h-3 text-gold-700" />
-            {isEn ? "Paramdham CMS Control Center" : "प्रशासनिक नियंत्रण कक्ष (परमधाम CMS)"}
+            {isEn
+              ? "Paramdham CMS Control Center"
+              : "प्रशासनिक नियंत्रण कक्ष (परमधाम CMS)"}
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-gold-gradient font-spiritual-heading">
-            {isEn ? "Sadhauli Dham Paramdham Dashboard" : "साढौली धाम परमधाम डैशबोर्ड"}
+            {isEn ? "Sadhauli Dham Admin Dashboard" : "साढौली धाम परमधाम डैशबोर्ड"}
           </h1>
           <p className="text-xs sm:text-sm text-ink/60">
             {isEn
-              ? "Full freedom to manage blogs, books, videos, dhams, and festival events."
-              : "वेबसाइट के सभी सेक्शन्स, ब्लॉग, पुस्तकें, वीडियो, धाम एवं कार्यक्रमों का संपूर्ण प्रबंधन।"}
+              ? "Manage articles, literature, videos, meditation, dhams, centers, about content, and festival events."
+              : "वेबसाइट के सभी सेक्शन्स — लेख, साहित्य, वीडियो, ध्यान, धाम, केंद्र, परिचय एवं कार्यक्रमों का संपूर्ण प्रबंधन।"}
           </p>
         </div>
 
@@ -178,20 +223,22 @@ export default function AdminDashboardPage() {
         })}
       </div>
 
-      {/* Home About Us Quick Jump Card */}
+      {/* About Ashram Page Quick Jump Card */}
       <div className="spiritual-glass-card rounded-3xl p-6 border-2 border-gold-400/40 bg-gradient-to-r from-surface-2 via-surface-sunk to-surface-2 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-gold-500/15 text-gold-700 text-[10px] font-bold uppercase">
             <Info className="w-3 h-3" />
-            <span>{isEn ? "Home Page Section" : "होम पेज सेक्शन"}</span>
+            <span>{isEn ? "About Ashram Page (/about)" : "आश्रम परिचय पृष्ठ (/about)"}</span>
           </div>
           <h3 className="text-base sm:text-lg font-bold text-gold-gradient font-spiritual-heading">
-            {isEn ? "Edit Home 'About Us' & Message Content" : "होम पेज 'हमारे बारे में' व संदेश संपादित करें"}
+            {isEn
+              ? "Edit 'About Ashram' & Sacred Message Content"
+              : "'आश्रम परिचय' व संदेश सामग्री संपादित करें"}
           </h3>
           <p className="text-xs text-ink/70 max-w-xl">
             {isEn
-              ? "Modify the exact verbatim text for Ashram Introduction, Purpose of Life, 6 Questions, Services, and Message."
-              : "आश्रम परिचय, मानव जीवन का उद्देश्य, ६ प्रश्न, हमारी सेवाएँ एवं संदेश को आसानी से संपादित करें।"}
+              ? "Modify bilingual content for Ashram Introduction, Purpose of Life, 6 Questions, Services, and Message."
+              : "आश्रम परिचय, मानव जीवन का उद्देश्य, ६ प्रश्न, हमारी सेवाएँ एवं संदेश को हिन्दी व अंग्रेज़ी में संपादित करें।"}
           </p>
         </div>
 
@@ -207,7 +254,9 @@ export default function AdminDashboardPage() {
       {/* Daily Spiritual Thought Editor */}
       <div className="spiritual-glass-card rounded-3xl p-6 sm:p-8 border border-line">
         <h2 className="text-lg font-bold text-gold-gradient font-spiritual-heading mb-4">
-          {isEn ? "Today's Spiritual Thought (Home Card)" : "आज का आध्यात्मिक विचार (होमपेज कार्ड)"}
+          {isEn
+            ? "Today's Spiritual Thought (Home Card)"
+            : "आज का आध्यात्मिक विचार (होमपेज कार्ड)"}
         </h2>
 
         <form onSubmit={handleSaveThought} className="space-y-4">
@@ -218,7 +267,10 @@ export default function AdminDashboardPage() {
             <textarea
               rows={2}
               value={editQuoteHi}
-              onChange={(e) => setEditQuoteHi(e.target.value)}
+              onChange={(e) => {
+                thoughtDirtyRef.current = true;
+                setEditQuoteHi(e.target.value);
+              }}
               className="w-full p-3 rounded-xl bg-field border border-line text-xs sm:text-sm text-ink focus:border-gold-400 focus:outline-none resize-none font-devanagari"
             />
           </div>
@@ -230,9 +282,76 @@ export default function AdminDashboardPage() {
             <textarea
               rows={2}
               value={editQuoteEn}
-              onChange={(e) => setEditQuoteEn(e.target.value)}
+              onChange={(e) => {
+                thoughtDirtyRef.current = true;
+                setEditQuoteEn(e.target.value);
+              }}
               className="w-full p-3 rounded-xl bg-field border border-line text-xs sm:text-sm text-ink focus:border-gold-400 focus:outline-none resize-none font-sans"
             />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Author / Attribution (Hindi)" : "संत / वाणी (हिन्दी)"}
+              </label>
+              <input
+                type="text"
+                value={editAuthorHi}
+                onChange={(e) => {
+                  thoughtDirtyRef.current = true;
+                  setEditAuthorHi(e.target.value);
+                }}
+                className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none font-devanagari"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Author / Attribution (English)" : "संत / वाणी (English)"}
+              </label>
+              <input
+                type="text"
+                value={editAuthorEn}
+                onChange={(e) => {
+                  thoughtDirtyRef.current = true;
+                  setEditAuthorEn(e.target.value);
+                }}
+                className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Scripture Source (Hindi)" : "स्रोत ग्रन्थ (हिन्दी)"}
+              </label>
+              <input
+                type="text"
+                value={editSourceHi}
+                onChange={(e) => {
+                  thoughtDirtyRef.current = true;
+                  setEditSourceHi(e.target.value);
+                }}
+                className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none font-devanagari"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Scripture Source (English)" : "स्रोत ग्रन्थ (English)"}
+              </label>
+              <input
+                type="text"
+                value={editSourceEn}
+                onChange={(e) => {
+                  thoughtDirtyRef.current = true;
+                  setEditSourceEn(e.target.value);
+                }}
+                className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none"
+              />
+            </div>
           </div>
 
           <div className="flex items-center gap-3">
@@ -249,9 +368,14 @@ export default function AdminDashboardPage() {
                 ? "Save Quote"
                 : "विचार अपडेट करें"}
             </button>
-            {isSavedQuote && (
+            {quoteStatus === "saved" && (
               <span className="text-xs text-emerald-700 font-semibold animate-fade-in">
-                ✓ {isEn ? "Updated successfully!" : "सफलतापूर्वक अपडेट किया गया!"}
+                ✓ {isEn ? "Saved to server database!" : "सर्वर डेटाबेस में सुरक्षित हो गया!"}
+              </span>
+            )}
+            {quoteStatus === "error" && (
+              <span className="text-xs text-red-700 font-semibold animate-fade-in">
+                ⚠️ {isEn ? "Failed to save to server database!" : "सर्वर डेटाबेस में सेव नहीं हो सका!"}
               </span>
             )}
           </div>

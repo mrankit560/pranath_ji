@@ -22,11 +22,17 @@ export function getCloudflareEnv(): any {
   if (typeof globalThis === "undefined") return null;
   const g = globalThis as any;
 
-  // 1. OpenNext symbol-based context (Symbol.for("__cloudflare-context__"))
+  // 1. OpenNext symbol-based context (direct object or AsyncLocalStorage store)
   try {
     const ctxSymbol = Symbol.for("__cloudflare-context__");
     const ctx = g[ctxSymbol];
-    if (ctx && ctx.env) return ctx.env;
+    if (ctx) {
+      if (typeof ctx.getStore === "function") {
+        const store = ctx.getStore();
+        if (store?.env) return store.env;
+      }
+      if (ctx.env) return ctx.env;
+    }
   } catch {}
 
   // 2. OpenNext direct context properties
@@ -53,7 +59,9 @@ export function getCloudflareKV(): CloudflareKV | null {
       env.DATA_STORE ||
       env.PARAMDHAM_DB ||
       env.KV;
-    if (kv && typeof kv.get === "function") return kv;
+    if (kv && typeof kv.get === "function" && typeof kv.put === "function") {
+      return kv;
+    }
   } catch {}
   return null;
 }
@@ -68,7 +76,9 @@ export function getCloudflareR2(): CloudflareR2 | null {
       env.R2 ||
       env.UPLOADS_BUCKET ||
       env.BUCKET;
-    if (r2 && typeof r2.put === "function") return r2;
+    if (r2 && typeof r2.put === "function" && typeof r2.get === "function") {
+      return r2;
+    }
   } catch {}
   return null;
 }

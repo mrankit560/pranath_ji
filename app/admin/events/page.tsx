@@ -20,7 +20,27 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { ImageUploadField } from "@/components/admin/ImageUploadField";
-import { formatEventDateRangeSafe, parseDateSafe } from "@/lib/utils/dateUtils";
+import {
+  formatEventDateRangeSafe,
+  parseDateSafe,
+  getTodayDateInputString,
+} from "@/lib/utils/dateUtils";
+
+const createEmptyEventForm = () => ({
+  titleHi: "",
+  titleEn: "",
+  descriptionHi: "",
+  descriptionEn: "",
+  startDate: getTodayDateInputString(),
+  endDate: "",
+  timeStr: "09:00 AM – 06:00 PM IST",
+  location: "श्री निजानंद आश्रम साढौली धाम, हरिद्वार (उत्तराखण्ड)",
+  image: "/assets/sadhauli-mandir.jpg",
+  speaker: "पूज्य संत वृंद",
+  eventType: "festival" as EventItem["eventType"],
+  livestreamUrl: "https://youtube.com/@sadhaulidham3424",
+  status: "upcoming" as EventItem["status"],
+});
 
 export default function AdminEventsPage() {
   const { language } = useI18n();
@@ -30,26 +50,12 @@ export default function AdminEventsPage() {
   const [earliestEvent, setEarliestEvent] = useState<EventItem | null>(() => store.getEarliestUpcomingEvent());
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ text: string; isError?: boolean } | null>(null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [deleteCandidate, setDeleteCandidate] = useState<EventItem | null>(null);
 
-  const [form, setForm] = useState({
-    titleHi: "",
-    titleEn: "",
-    descriptionHi: "",
-    descriptionEn: "",
-    startDate: "2026-08-30",
-    endDate: "2026-09-06",
-    timeStr: "09:00 AM – 06:00 PM IST",
-    location: "श्री निजानंद आश्रम साढौली धाम, हरिद्वार (उत्तराखण्ड)",
-    image: "https://images.unsplash.com/photo-1544717305-2782549b5136?w=800",
-    speaker: "पूज्य संत वृंद",
-    eventType: "festival" as EventItem["eventType"],
-    livestreamUrl: "https://youtube.com/@sadhaulidham3424",
-    status: "upcoming" as EventItem["status"],
-  });
+  const [form, setForm] = useState(createEmptyEventForm);
 
   useEffect(() => {
     setEvents(store.getEvents());
@@ -61,15 +67,25 @@ export default function AdminEventsPage() {
     return () => unsub();
   }, []);
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
+  const showToast = (msg: string, isError = false) => {
+    setToast({ text: msg, isError });
     setTimeout(() => {
-      setToastMessage(null);
-    }, 4000);
+      setToast(null);
+    }, 4500);
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (form.endDate && form.startDate && form.endDate < form.startDate) {
+      showToast(
+        isEn
+          ? "End Date cannot be earlier than Start Date."
+          : "समापन तिथि, आरंभ तिथि से पहले की नहीं हो सकती।",
+        true
+      );
+      return;
+    }
+
     setIsSaving(true);
 
     const startAtIso = form.startDate
@@ -80,18 +96,8 @@ export default function AdminEventsPage() {
       ? `${form.endDate}T18:00:00.000Z`
       : "";
 
-    const payload = {
-      id: editingId,
-      titleHi: form.titleHi,
-      titleEn: form.titleEn,
-      startAt: startAtIso,
-      endAt: endAtIso,
-      timeStr: form.timeStr,
-      location: form.location,
-      status: form.status,
-    };
-    console.log("SAVE ATTEMPT", payload);
     let savedId = editingId;
+    let saveSuccess = false;
 
     if (editingId) {
       store.updateEvent(editingId, {
@@ -110,16 +116,21 @@ export default function AdminEventsPage() {
         livestreamUrl: form.livestreamUrl,
         status: form.status,
       });
-      // Force disk save and await
-      const saveSuccess = await store.saveToStorage("prannath_events_v2", store.getEvents());
-      console.log("SAVE RESULT", { success: saveSuccess, eventsCount: store.getEvents().length }, saveSuccess ? null : "Failed to persist");
+      saveSuccess = await store.saveToStorage("prannath_events_v2", store.getEvents());
       showToast(
-        isEn
-          ? `✓ Event "${form.titleEn || form.titleHi}" updated and saved to database!`
-          : `✓ कार्यक्रम "${form.titleHi}" की तिथि व जानकारी डेटाबेस में सफलतापूर्वक सुरक्षित हो गई!`
+        saveSuccess
+          ? isEn
+            ? `✓ Event "${form.titleEn || form.titleHi}" updated and saved to server database!`
+            : `✓ कार्यक्रम "${form.titleHi}" सर्वर डेटाबेस में सुरक्षित हो गया!`
+          : isEn
+          ? "⚠️ Server database save failed! Check Cloudflare R2/KV bindings."
+          : "⚠️ सर्वर डेटाबेस में सेव नहीं हो सका!",
+        !saveSuccess
       );
-      setHighlightedId(editingId);
-      setEditingId(null);
+      if (saveSuccess) {
+        setHighlightedId(editingId);
+        setEditingId(null);
+      }
     } else {
       const created = store.addEvent({
         titleHi: form.titleHi,
@@ -138,12 +149,17 @@ export default function AdminEventsPage() {
         status: form.status,
       });
       savedId = created.id;
-      await store.saveToStorage("prannath_events_v2", store.getEvents());
-      setHighlightedId(created.id);
+      saveSuccess = await store.saveToStorage("prannath_events_v2", store.getEvents());
+      if (saveSuccess) setHighlightedId(created.id);
       showToast(
-        isEn
-          ? `✓ New Event "${form.titleEn || form.titleHi}" added and saved to database!`
-          : `✓ नया कार्यक्रम "${form.titleHi}" डेटाबेस में सफलतापूर्वक जुड़ गया!`
+        saveSuccess
+          ? isEn
+            ? `✓ New Event "${form.titleEn || form.titleHi}" added and saved to server database!`
+            : `✓ नया कार्यक्रम "${form.titleHi}" सर्वर डेटाबेस में जुड़ गया!`
+          : isEn
+          ? "⚠️ Server database save failed! Check Cloudflare R2/KV bindings."
+          : "⚠️ सर्वर डेटाबेस में सेव नहीं हो सका!",
+        !saveSuccess
       );
     }
 
@@ -151,6 +167,11 @@ export default function AdminEventsPage() {
     setEvents(store.getEvents());
     setEarliestEvent(store.getEarliestUpcomingEvent());
     setIsSaving(false);
+
+    if (!saveSuccess) {
+      return;
+    }
+
     setShowAddForm(false);
 
     // Scroll smoothly to highlight the saved event in table
@@ -161,21 +182,7 @@ export default function AdminEventsPage() {
       }
     }, 150);
 
-    setForm({
-      titleHi: "",
-      titleEn: "",
-      descriptionHi: "",
-      descriptionEn: "",
-      startDate: "2026-08-30",
-      endDate: "2026-09-06",
-      timeStr: "09:00 AM – 06:00 PM IST",
-      location: "श्री निजानंद आश्रम साढौली धाम, हरिद्वार (उत्तराखण्ड)",
-      image: "https://images.unsplash.com/photo-1544717305-2782549b5136?w=800",
-      speaker: "पूज्य संत वृंद",
-      eventType: "festival",
-      livestreamUrl: "https://youtube.com/@sadhaulidham3424",
-      status: "upcoming",
-    });
+    setForm(createEmptyEventForm());
   };
 
   const handleEdit = (ev: EventItem) => {
@@ -185,7 +192,7 @@ export default function AdminEventsPage() {
 
     const startFormatted = parsedStart
       ? `${parsedStart.year}-${String(parsedStart.month + 1).padStart(2, "0")}-${String(parsedStart.day).padStart(2, "0")}`
-      : "2026-08-30";
+      : getTodayDateInputString();
 
     const endFormatted = parsedEnd
       ? `${parsedEnd.year}-${String(parsedEnd.month + 1).padStart(2, "0")}-${String(parsedEnd.day).padStart(2, "0")}`
@@ -217,15 +224,20 @@ export default function AdminEventsPage() {
     const title = deleteCandidate.titleHi || deleteCandidate.titleEn;
     setIsSaving(true);
     store.deleteEvent(deleteCandidate.id);
-    await store.saveToStorage("prannath_events_v2", store.getEvents());
+    const ok = await store.saveToStorage("prannath_events_v2", store.getEvents());
     setEvents(store.getEvents());
     setEarliestEvent(store.getEarliestUpcomingEvent());
     setIsSaving(false);
     setDeleteCandidate(null);
     showToast(
-      isEn
-        ? `✓ Event "${title}" deleted from database.`
-        : `✓ कार्यक्रम "${title}" डेटाबेस से सफलतापूर्वक हटा दिया गया।`
+      ok
+        ? isEn
+          ? `✓ Event "${title}" deleted from server database.`
+          : `✓ कार्यक्रम "${title}" सर्वर डेटाबेस से हटा दिया गया।`
+        : isEn
+        ? "⚠️ Failed to delete event from server database."
+        : "⚠️ सर्वर डेटाबेस से कार्यक्रम हटाने में त्रुटि!",
+      !ok
     );
   };
 
@@ -269,22 +281,48 @@ export default function AdminEventsPage() {
       )}
 
       {/* Toast Notification Alert */}
-      {toastMessage && (
-        <div className="fixed top-20 right-6 z-50 flex items-center gap-3 p-4 rounded-2xl bg-gradient-to-r from-emerald-100 to-surface-2 border-2 border-emerald-400 shadow-2xl animate-bounce-short">
-          <div className="w-8 h-8 rounded-full bg-emerald-500/20 text-emerald-700 flex items-center justify-center border border-emerald-400">
-            <CheckCircle className="w-5 h-5 text-emerald-700" />
+      {toast && (
+        <div
+          className={`fixed top-20 right-6 z-50 flex items-center gap-3 p-4 rounded-2xl border-2 shadow-2xl animate-bounce-short ${
+            toast.isError
+              ? "bg-gradient-to-r from-red-100 to-surface-2 border-red-400"
+              : "bg-gradient-to-r from-emerald-100 to-surface-2 border-emerald-400"
+          }`}
+        >
+          <div
+            className={`w-8 h-8 rounded-full flex items-center justify-center border ${
+              toast.isError
+                ? "bg-red-500/20 text-red-700 border-red-400"
+                : "bg-emerald-500/20 text-emerald-700 border-emerald-400"
+            }`}
+          >
+            <CheckCircle
+              className={`w-5 h-5 ${
+                toast.isError ? "text-red-700" : "text-emerald-700"
+              }`}
+            />
           </div>
           <div>
-            <div className="text-xs font-bold text-emerald-700">
-              {isEn ? "Database Updated" : "डेटाबेस अपडेट"}
+            <div
+              className={`text-xs font-bold ${
+                toast.isError ? "text-red-700" : "text-emerald-700"
+              }`}
+            >
+              {toast.isError
+                ? isEn
+                  ? "Error"
+                  : "त्रुटि"
+                : isEn
+                ? "Database Updated"
+                : "डेटाबेस अपडेट"}
             </div>
-            <div className="text-xs text-ink font-medium">
-              {toastMessage}
-            </div>
+            <div className="text-xs text-ink font-medium">{toast.text}</div>
           </div>
           <button
-            onClick={() => setToastMessage(null)}
-            className="p-1 rounded-lg hover:bg-white/10 text-emerald-700 ml-2"
+            onClick={() => setToast(null)}
+            className={`p-1 rounded-lg hover:bg-white/10 ml-2 ${
+              toast.isError ? "text-red-700" : "text-emerald-700"
+            }`}
           >
             <X className="w-4 h-4" />
           </button>
@@ -316,13 +354,27 @@ export default function AdminEventsPage() {
 
           <button
             onClick={() => {
-              setEditingId(null);
-              setShowAddForm(!showAddForm);
+              if (showAddForm) {
+                setShowAddForm(false);
+                setEditingId(null);
+              } else {
+                setEditingId(null);
+                setForm(createEmptyEventForm());
+                setShowAddForm(true);
+              }
             }}
             className="px-4 py-2 rounded-xl bg-gold-gradient text-on-gold text-xs font-bold flex items-center gap-1.5 shadow-gold-sm hover:scale-105 transition-transform"
           >
             <Plus className="w-4 h-4" />
-            <span>{isEn ? "Schedule New Event" : "नया कार्यक्रम जोड़ें"}</span>
+            <span>
+              {showAddForm
+                ? isEn
+                  ? "Close Form"
+                  : "फॉर्म बंद करें"
+                : isEn
+                ? "Schedule New Event"
+                : "नया कार्यक्रम जोड़ें"}
+            </span>
           </button>
         </div>
       </div>

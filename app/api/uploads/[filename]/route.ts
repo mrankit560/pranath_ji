@@ -9,7 +9,7 @@ export async function GET(
   { params }: { params: { filename: string } }
 ) {
   const { filename } = params;
-  if (!filename || filename.includes("..")) {
+  if (!filename || filename.includes("..") || filename.startsWith("__")) {
     return new NextResponse("Invalid filename", { status: 400 });
   }
 

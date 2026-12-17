@@ -32,7 +32,8 @@ import {
   initialChitwaniBooks,
   initialChitwaniVideos,
 } from "./seedData";
-import { getCloudflareKV } from "@/lib/cloudflare/bindings";
+import { getCloudflareKV, getCloudflareR2 } from "@/lib/cloudflare/bindings";
+import { getLocalStartOfDayMs, getLocalEndOfDayMs } from "@/lib/utils/dateUtils";
 
 const defaultAdminCredentials: AdminCredentials = {
   username: "admin",
@@ -70,7 +71,25 @@ export async function getLiveDatabaseSnapshot(): Promise<any> {
     }
   }
 
-  // 2. In Node runtime: read local disk data/db.json
+  // 2. In Cloudflare Workers runtime: read from R2 bucket (__portal_db.json)
+  const r2 = getCloudflareR2();
+  if (r2) {
+    try {
+      const obj = await r2.get("__portal_db.json");
+      if (obj) {
+        const rawText =
+          typeof obj.text === "function"
+            ? await obj.text()
+            : await new Response(obj.body).text();
+        const r2Data = JSON.parse(rawText);
+        if (r2Data && typeof r2Data === "object") return r2Data;
+      }
+    } catch (err) {
+      console.warn("[Store SSR] Failed to read from Cloudflare R2:", err);
+    }
+  }
+
+  // 3. In Node runtime: read local disk data/db.json
   return getServerDatabaseSnapshot();
 }
 
@@ -128,6 +147,8 @@ class DataStore {
   private clientHydrated = false;
   private ssrSeeded = false;
   private isSyncing = false;
+  private serverSaveQueue: Promise<void> = Promise.resolve();
+  private inFlightSaves = new Map<string, { payload: string; promise: Promise<boolean> }>();
 
   constructor() {
     this.init();
@@ -199,7 +220,20 @@ class DataStore {
     if (!this.isClient() || this.clientHydrated) return;
     this.clientHydrated = true;
     this.ensureLoaded();
-    this.loadFromStorage();
+
+    // Only load localStorage collections if SSR snapshot was unavailable;
+    // otherwise keep fresh server SSR state and only restore user bookmarks/history.
+    if (!this.ssrSeeded) {
+      this.loadFromStorage();
+    } else {
+      try {
+        const storedBookmarks = localStorage.getItem("prannath_bookmarks_v2");
+        if (storedBookmarks) this.bookmarks = JSON.parse(storedBookmarks);
+        const storedHistory = localStorage.getItem("prannath_reading_history_v2");
+        if (storedHistory) this.readingHistory = JSON.parse(storedHistory);
+      } catch {}
+    }
+
     this.notify();
     this.syncWithServer();
   }
@@ -406,30 +440,12 @@ class DataStore {
     }
   }
 
-  // Save to client localStorage and persist to server /api/data
+  // Persist to server /api/data first (serialized to prevent race conditions),
+  // then update client localStorage cache.
   public async saveToStorage(key: string, data: any): Promise<boolean> {
     if (!this.isClient()) return false;
     const now = Date.now();
 
-    // 1. Safe localStorage write
-    try {
-      localStorage.setItem(key, JSON.stringify(data));
-      localStorage.setItem(`${key}_timestamp`, String(now));
-      localStorage.setItem("prannath_last_global_mutation", String(now));
-    } catch (e) {
-      console.warn(`[Store] LocalStorage write error for ${key}:`, e);
-    }
-
-    // 2. Dispatch real-time local event across tabs & components
-    try {
-      window.dispatchEvent(
-        new CustomEvent("sadhauli_dham_store_updated", {
-          detail: { key, timestamp: now },
-        })
-      );
-    } catch {}
-
-    // 3. Map storage keys to server database keys & persist via /api/data
     const keyMap: Record<string, string> = {
       prannath_books_v2: "books",
       prannath_videos_v2: "videos",
@@ -446,31 +462,80 @@ class DataStore {
     };
 
     const serverKey = keyMap[key];
-    if (serverKey) {
+    const cacheLocally = () => {
       try {
-        console.log(`[Store] Sending ${serverKey} to /api/data...`);
+        const toCache =
+          key === "prannath_admin_credentials_v2" && data
+            ? { username: data.username, email: data.email, updatedAt: data.updatedAt }
+            : data;
+        localStorage.setItem(key, JSON.stringify(toCache));
+        localStorage.setItem(`${key}_timestamp`, String(now));
+        localStorage.setItem("prannath_last_global_mutation", String(now));
+      } catch (e) {
+        console.warn(`[Store] LocalStorage write error for ${key}:`, e);
+      }
+
+      try {
+        window.dispatchEvent(
+          new CustomEvent("sadhauli_dham_store_updated", {
+            detail: { key, timestamp: now },
+          })
+        );
+      } catch {}
+    };
+
+    if (!serverKey) {
+      cacheLocally();
+      return true;
+    }
+
+    const payload = JSON.stringify({ key: serverKey, data });
+    const existing = this.inFlightSaves.get(serverKey);
+    if (existing && existing.payload === payload) {
+      return existing.promise;
+    }
+
+    const runSave = async (): Promise<boolean> => {
+      try {
         const response = await fetch("/api/data", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             "Cache-Control": "no-cache",
           },
-          body: JSON.stringify({ key: serverKey, data }),
+          body: payload,
           keepalive: true,
         });
         const result = await response.json().catch(() => ({}));
-        console.log(`[Store] Save result for ${serverKey}:`, {
-          ok: response.ok,
-          status: response.status,
-          result,
-        });
-        return response.ok;
+        if (!response.ok || result?.success === false) {
+          console.error(`[Store] Server database save failed for ${serverKey}:`, {
+            status: response.status,
+            result,
+          });
+          return false;
+        }
+        cacheLocally();
+        return true;
       } catch (err) {
         console.error(`[Store] Failed to POST ${serverKey} to /api/data:`, err);
         return false;
       }
-    }
-    return true;
+    };
+
+    const queuedPromise = this.serverSaveQueue.then(runSave, runSave);
+    this.serverSaveQueue = queuedPromise.then(
+      () => undefined,
+      () => undefined
+    );
+    this.inFlightSaves.set(serverKey, { payload, promise: queuedPromise });
+    queuedPromise.finally(() => {
+      const current = this.inFlightSaves.get(serverKey);
+      if (current?.promise === queuedPromise) {
+        this.inFlightSaves.delete(serverKey);
+      }
+    });
+
+    return queuedPromise;
   }
 
   public subscribe(listener: Listener): () => void {
@@ -491,47 +556,68 @@ class DataStore {
   }
 
   // ==========================================
-  // 1. HOLY DHAMS
+  // 1. HOLY DHAMS & SPIRITUAL CENTERS
   // ==========================================
+  private resolveAllDhams(): HolyDham[] {
+    const hasTypedEntries = this.dhams.some(
+      (d) => d.sectionType === "center" || d.sectionType === "dham"
+    );
+    // Legacy snapshots only contained 2 untyped sample entries; upgrade seamlessly to the 6 homepage items.
+    const source = hasTypedEntries ? this.dhams : initialDhams;
+    return [...source].sort((a, b) => (a.order || 0) - (b.order || 0));
+  }
+
   public getDhams(): HolyDham[] {
     this.ensureLoaded();
-    return [...this.dhams].sort((a, b) => (a.order || 0) - (b.order || 0));
+    return this.resolveAllDhams();
+  }
+
+  public getSpiritualCenters(): HolyDham[] {
+    this.ensureLoaded();
+    return this.resolveAllDhams().filter((d) => d.sectionType !== "dham");
+  }
+
+  public getSupremeDhams(): HolyDham[] {
+    this.ensureLoaded();
+    return this.resolveAllDhams().filter((d) => d.sectionType === "dham");
   }
 
   public getDhamById(id: string): HolyDham | undefined {
     this.ensureLoaded();
-    return this.dhams.find((d) => d.id === id);
+    return this.resolveAllDhams().find((d) => d.id === id);
   }
 
   public addDham(dham: Omit<HolyDham, "id">): HolyDham {
     this.ensureLoaded();
+    const current = this.resolveAllDhams();
     const newDham: HolyDham = {
       ...dham,
+      sectionType: dham.sectionType || "dham",
       id: `dham-${Date.now()}`,
-      order: dham.order || this.dhams.length + 1,
+      order: dham.order || current.length + 1,
     };
-    this.dhams.push(newDham);
-    this.saveToStorage("prannath_dhams_v2", this.dhams);
+    this.dhams = [...current, newDham];
     this.notify();
     return newDham;
   }
 
   public updateDham(id: string, updates: Partial<HolyDham>): boolean {
     this.ensureLoaded();
-    const idx = this.dhams.findIndex((d) => d.id === id);
+    const current = this.resolveAllDhams();
+    const idx = current.findIndex((d) => d.id === id);
     if (idx === -1) return false;
-    this.dhams[idx] = { ...this.dhams[idx], ...updates };
-    this.saveToStorage("prannath_dhams_v2", this.dhams);
+    current[idx] = { ...current[idx], ...updates };
+    this.dhams = current;
     this.notify();
     return true;
   }
 
   public deleteDham(id: string): boolean {
     this.ensureLoaded();
-    const initialLen = this.dhams.length;
-    this.dhams = this.dhams.filter((d) => d.id !== id);
-    if (this.dhams.length !== initialLen) {
-      this.saveToStorage("prannath_dhams_v2", this.dhams);
+    const current = this.resolveAllDhams();
+    const next = current.filter((d) => d.id !== id);
+    if (next.length !== current.length) {
+      this.dhams = next;
       this.notify();
       return true;
     }
@@ -570,7 +656,6 @@ class DataStore {
       ...book,
     };
     this.books.push(newBook);
-    this.saveToStorage("prannath_books_v2", this.books);
     this.notify();
     return newBook;
   }
@@ -584,7 +669,6 @@ class DataStore {
       ...updates,
       updatedAt: new Date().toISOString().split("T")[0],
     };
-    this.saveToStorage("prannath_books_v2", this.books);
     this.notify();
     return true;
   }
@@ -594,7 +678,6 @@ class DataStore {
     const initialLen = this.books.length;
     this.books = this.books.filter((b) => b.id !== id);
     if (this.books.length !== initialLen) {
-      this.saveToStorage("prannath_books_v2", this.books);
       this.notify();
       return true;
     }
@@ -628,7 +711,6 @@ class DataStore {
     this.ensureLoaded();
     const newBook: ChitwaniBook = { ...book, id: `chitwani-book-${Date.now()}` };
     this.chitwaniBooks.push(newBook);
-    this.saveToStorage("prannath_chitwani_books_v2", this.chitwaniBooks);
     this.notify();
     return newBook;
   }
@@ -638,7 +720,6 @@ class DataStore {
     const idx = this.chitwaniBooks.findIndex((cb) => cb.id === id);
     if (idx === -1) return false;
     this.chitwaniBooks[idx] = { ...this.chitwaniBooks[idx], ...updates };
-    this.saveToStorage("prannath_chitwani_books_v2", this.chitwaniBooks);
     this.notify();
     return true;
   }
@@ -648,7 +729,6 @@ class DataStore {
     const initialLen = this.chitwaniBooks.length;
     this.chitwaniBooks = this.chitwaniBooks.filter((cb) => cb.id !== id);
     if (this.chitwaniBooks.length !== initialLen) {
-      this.saveToStorage("prannath_chitwani_books_v2", this.chitwaniBooks);
       this.notify();
       return true;
     }
@@ -664,7 +744,6 @@ class DataStore {
     this.ensureLoaded();
     const newVideo: ChitwaniVideo = { ...video, id: `chitwani-vid-${Date.now()}` };
     this.chitwaniVideos.unshift(newVideo);
-    this.saveToStorage("prannath_chitwani_videos_v2", this.chitwaniVideos);
     this.notify();
     return newVideo;
   }
@@ -674,7 +753,6 @@ class DataStore {
     const idx = this.chitwaniVideos.findIndex((v) => v.id === id);
     if (idx === -1) return false;
     this.chitwaniVideos[idx] = { ...this.chitwaniVideos[idx], ...updates };
-    this.saveToStorage("prannath_chitwani_videos_v2", this.chitwaniVideos);
     this.notify();
     return true;
   }
@@ -684,7 +762,6 @@ class DataStore {
     const initialLen = this.chitwaniVideos.length;
     this.chitwaniVideos = this.chitwaniVideos.filter((v) => v.id !== id);
     if (this.chitwaniVideos.length !== initialLen) {
-      this.saveToStorage("prannath_chitwani_videos_v2", this.chitwaniVideos);
       this.notify();
       return true;
     }
@@ -709,7 +786,10 @@ class DataStore {
   }
 
   public getAdhyatmikBlogs(): Article[] {
-    return this.getArticlesByCategory("adhyatmik-gyan");
+    this.ensureLoaded();
+    return this.articles.filter(
+      (a) => a.category !== "prannath-ji" && a.category !== "chitwani"
+    );
   }
 
   public getChitwaniArticles(): Article[] {
@@ -733,7 +813,6 @@ class DataStore {
       publishedAt: new Date().toISOString().split("T")[0],
     };
     this.articles.unshift(newArticle);
-    this.saveToStorage("prannath_articles_v2", this.articles);
     this.notify();
     return newArticle;
   }
@@ -743,7 +822,6 @@ class DataStore {
     const idx = this.articles.findIndex((a) => a.id === id);
     if (idx === -1) return false;
     this.articles[idx] = { ...this.articles[idx], ...updates };
-    this.saveToStorage("prannath_articles_v2", this.articles);
     this.notify();
     return true;
   }
@@ -753,7 +831,6 @@ class DataStore {
     const initialLen = this.articles.length;
     this.articles = this.articles.filter((a) => a.id !== id);
     if (this.articles.length !== initialLen) {
-      this.saveToStorage("prannath_articles_v2", this.articles);
       this.notify();
       return true;
     }
@@ -770,28 +847,33 @@ class DataStore {
   // ==========================================
   public getEvents(): EventItem[] {
     this.ensureLoaded();
-    return [...this.events].sort(
-      (a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime()
-    );
+    return [...this.events].sort((a, b) => {
+      const aMs = getLocalStartOfDayMs(a.startAt) ?? new Date(a.startAt).getTime();
+      const bMs = getLocalStartOfDayMs(b.startAt) ?? new Date(b.startAt).getTime();
+      return aMs - bMs;
+    });
   }
 
   public getEarliestUpcomingEvent(): EventItem | null {
     this.ensureLoaded();
-    const now = new Date().getTime();
-    const sorted = [...this.events].sort(
-      (a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime()
+    const now = Date.now();
+    const active = this.getEvents().filter(
+      (e) => e.status !== "completed" && e.status !== "cancelled"
     );
 
-    // 1. First look for future upcoming event
-    const upcoming = sorted.find((e) => new Date(e.startAt).getTime() >= now);
-    if (upcoming) return upcoming;
-
-    // 2. Look for live event in progress
-    const live = sorted.find((e) => e.status === "live");
+    // 1. Prefer any event explicitly marked live
+    const live = active.find((e) => e.status === "live");
     if (live) return live;
 
-    // 3. Fallback to earliest scheduled event
-    return sorted.length > 0 ? sorted[0] : null;
+    // 2. Otherwise pick the earliest ongoing or upcoming event (end-of-day inclusive)
+    const upcoming = active.find((e) => {
+      const endMs =
+        getLocalEndOfDayMs(e.endAt || e.startAt) ??
+        new Date(e.endAt || e.startAt).getTime();
+      return !isNaN(endMs) && endMs >= now;
+    });
+
+    return upcoming || null;
   }
 
   public getNextUpcomingEvent(): EventItem | null {
@@ -802,7 +884,6 @@ class DataStore {
     this.ensureLoaded();
     const newEvent: EventItem = { ...event, id: `event-${Date.now()}` };
     this.events.push(newEvent);
-    this.saveToStorage("prannath_events_v2", this.events);
     this.notify();
     return newEvent;
   }
@@ -812,7 +893,6 @@ class DataStore {
     const idx = this.events.findIndex((e) => e.id === id);
     if (idx === -1) return false;
     this.events[idx] = { ...this.events[idx], ...updates };
-    this.saveToStorage("prannath_events_v2", this.events);
     this.notify();
     return true;
   }
@@ -822,7 +902,6 @@ class DataStore {
     const initialLen = this.events.length;
     this.events = this.events.filter((e) => e.id !== id);
     if (this.events.length !== initialLen) {
-      this.saveToStorage("prannath_events_v2", this.events);
       this.notify();
       return true;
     }
@@ -850,7 +929,6 @@ class DataStore {
       ...video,
     };
     this.videos.unshift(newVideo);
-    this.saveToStorage("prannath_videos_v2", this.videos);
     this.notify();
     return newVideo;
   }
@@ -860,7 +938,6 @@ class DataStore {
     const idx = this.videos.findIndex((v) => v.id === id);
     if (idx === -1) return false;
     this.videos[idx] = { ...this.videos[idx], ...updates };
-    this.saveToStorage("prannath_videos_v2", this.videos);
     this.notify();
     return true;
   }
@@ -870,7 +947,6 @@ class DataStore {
     const initialLen = this.videos.length;
     this.videos = this.videos.filter((v) => v.id !== id);
     if (this.videos.length !== initialLen) {
-      this.saveToStorage("prannath_videos_v2", this.videos);
       this.notify();
       return true;
     }
@@ -893,7 +969,6 @@ class DataStore {
       order: track.order || this.audioTracks.length + 1,
     };
     this.audioTracks.push(newTrack);
-    this.saveToStorage("prannath_audio_v2", this.audioTracks);
     this.notify();
     return newTrack;
   }
@@ -903,7 +978,6 @@ class DataStore {
     const idx = this.audioTracks.findIndex((a) => a.id === id);
     if (idx === -1) return false;
     this.audioTracks[idx] = { ...this.audioTracks[idx], ...updates };
-    this.saveToStorage("prannath_audio_v2", this.audioTracks);
     this.notify();
     return true;
   }
@@ -913,7 +987,6 @@ class DataStore {
     const initialLen = this.audioTracks.length;
     this.audioTracks = this.audioTracks.filter((a) => a.id !== id);
     if (this.audioTracks.length !== initialLen) {
-      this.saveToStorage("prannath_audio_v2", this.audioTracks);
       this.notify();
       return true;
     }
@@ -931,7 +1004,6 @@ class DataStore {
   public updateDailyThought(thought: Partial<DailyThought>): void {
     this.ensureLoaded();
     this.dailyThought = { ...this.dailyThought, ...thought };
-    this.saveToStorage("prannath_thought_v2", this.dailyThought);
     this.notify();
   }
 
@@ -946,7 +1018,6 @@ class DataStore {
   public updateSettings(settings: Partial<SiteSettings>): void {
     this.ensureLoaded();
     this.settings = { ...this.settings, ...settings };
-    this.saveToStorage("prannath_settings_v2", this.settings);
     this.notify();
   }
 
@@ -961,7 +1032,6 @@ class DataStore {
   public updateAboutContent(content: Partial<AboutSectionContent>): void {
     this.ensureLoaded();
     this.aboutContent = { ...this.aboutContent, ...content };
-    this.saveToStorage("prannath_about_v2", this.aboutContent);
     this.notify();
   }
 
@@ -980,7 +1050,6 @@ class DataStore {
       ...creds,
       updatedAt: new Date().toISOString(),
     };
-    this.saveToStorage("prannath_admin_credentials_v2", this.adminCredentials);
     this.notify();
   }
 

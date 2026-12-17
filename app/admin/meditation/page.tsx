@@ -5,11 +5,11 @@ import Link from "next/link";
 import { store } from "@/lib/data/store";
 import { Article, ChitwaniBook, ChitwaniVideo } from "@/lib/data/types";
 import { useI18n } from "@/lib/i18n/context";
+import { extractYouTubeId } from "@/lib/utils/youtube";
 import {
   Plus,
   Trash2,
   Edit3,
-  Flower2,
   BookOpen,
   Play,
   FileText,
@@ -22,54 +22,61 @@ import { ImageUploadField } from "@/components/admin/ImageUploadField";
 import { PdfUploadField } from "@/components/admin/PdfUploadField";
 import { RichTextEditor } from "@/components/admin/RichTextEditor";
 
+const emptyArticleForm = () => ({
+  titleHi: "",
+  titleEn: "",
+  summaryHi: "",
+  summaryEn: "",
+  contentHi: "",
+  contentEn: "",
+  featuredImage: "/assets/paramdham-mandala.png",
+  author: "साधना पीठ, साढौली धाम",
+  readTime: "7 min read",
+});
+
+const emptyBookForm = () => ({
+  titleHi: "",
+  titleEn: "",
+  descriptionHi: "",
+  descriptionEn: "",
+  author: "श्री निजानंद आश्रम, साढौली धाम",
+  coverUrl: "/assets/paramdham-mandala.png",
+  pdfUrl: "/assets/chitwani-guide.pdf",
+  pages: 120,
+});
+
+const emptyVideoForm = () => ({
+  titleHi: "",
+  titleEn: "",
+  youtubeId: "",
+  speaker: "पूज्य संत वृंद",
+  duration: "25:00",
+  descriptionHi: "",
+  descriptionEn: "",
+});
+
 export default function AdminMeditationPage() {
   const { language } = useI18n();
   const isEn = language === "en";
 
   const [activeTab, setActiveTab] = useState<"articles" | "books" | "videos">("articles");
+  const [articleLangTab, setArticleLangTab] = useState<"hi" | "en">("hi");
   const [articles, setArticles] = useState<Article[]>(() => store.getChitwaniArticles());
   const [books, setBooks] = useState<ChitwaniBook[]>(() => store.getChitwaniBooks());
   const [videos, setVideos] = useState<ChitwaniVideo[]>(() => store.getChitwaniVideos());
 
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ text: string; isError?: boolean } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [deleteCandidate, setDeleteCandidate] = useState<{ type: "article" | "book" | "video"; item: any } | null>(null);
+  const [deleteCandidate, setDeleteCandidate] = useState<{
+    type: "article" | "book" | "video";
+    item: Article | ChitwaniBook | ChitwaniVideo;
+  } | null>(null);
 
-  // Form states
-  const [articleForm, setArticleForm] = useState({
-    titleHi: "",
-    titleEn: "",
-    summaryHi: "",
-    summaryEn: "",
-    contentHi: "",
-    contentEn: "",
-    featuredImage: "/assets/paramdham-mandala.png",
-    author: "साधना पीठ, साढौली धाम",
-    readTime: "7 min read",
-  });
-
-  const [bookForm, setBookForm] = useState({
-    titleHi: "",
-    titleEn: "",
-    descriptionHi: "",
-    descriptionEn: "",
-    author: "श्री निजानंद आश्रम, साढौली धाम",
-    coverUrl: "/assets/paramdham-mandala.png",
-    pdfUrl: "/assets/chitwani-guide.pdf",
-    pages: 120,
-  });
-
-  const [videoForm, setVideoForm] = useState({
-    titleHi: "",
-    titleEn: "",
-    youtubeId: "",
-    speaker: "पूज्य संत वृंद",
-    duration: "25:00",
-    descriptionHi: "",
-    descriptionEn: "",
-  });
+  const [articleForm, setArticleForm] = useState(emptyArticleForm);
+  const [bookForm, setBookForm] = useState(emptyBookForm);
+  const [videoForm, setVideoForm] = useState(emptyVideoForm);
 
   useEffect(() => {
     setArticles(store.getChitwaniArticles());
@@ -83,37 +90,59 @@ export default function AdminMeditationPage() {
     return () => unsub();
   }, []);
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
+  const showToast = (text: string, isError = false) => {
+    setToast({ text, isError });
     setTimeout(() => {
-      setToastMessage(null);
-    }, 4000);
+      setToast(null);
+    }, 4500);
+  };
+
+  const resetForms = () => {
+    setEditingId(null);
+    setArticleLangTab("hi");
+    setArticleForm(emptyArticleForm());
+    setBookForm(emptyBookForm());
+    setVideoForm(emptyVideoForm());
   };
 
   const handleSaveArticle = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!articleForm.contentHi.trim()) {
+      showToast(
+        isEn
+          ? "Please write Hindi article content."
+          : "कृपया हिन्दी लेख सामग्री दर्ज करें।",
+        true
+      );
+      return;
+    }
+
     setIsSaving(true);
+    const plainHi = articleForm.contentHi.replace(/<[^>]+>/g, "").trim();
+    const plainEn = articleForm.contentEn.replace(/<[^>]+>/g, "").trim();
+    const autoSummaryHi =
+      articleForm.summaryHi.trim() || (plainHi ? `${plainHi.slice(0, 150)}...` : "");
+    const autoSummaryEn =
+      articleForm.summaryEn.trim() || (plainEn ? `${plainEn.slice(0, 150)}...` : "");
+
     if (editingId) {
       store.updateArticle(editingId, {
         titleHi: articleForm.titleHi,
         titleEn: articleForm.titleEn,
-        summaryHi: articleForm.summaryHi,
-        summaryEn: articleForm.summaryEn,
+        summaryHi: autoSummaryHi,
+        summaryEn: autoSummaryEn,
         contentHi: articleForm.contentHi,
         contentEn: articleForm.contentEn,
         featuredImage: articleForm.featuredImage,
         author: articleForm.author,
         readTime: articleForm.readTime,
       });
-      await store.saveToStorage("prannath_articles_v2", store.getArticles());
-      showToast(isEn ? "✓ Chitwani Article updated and saved to database!" : "✓ चितवनी लेख डेटाबेस में अपडेट हो गया!");
-      setEditingId(null);
     } else {
       store.addArticle({
         titleHi: articleForm.titleHi,
         titleEn: articleForm.titleEn,
-        summaryHi: articleForm.summaryHi,
-        summaryEn: articleForm.summaryEn,
+        summaryHi: autoSummaryHi,
+        summaryEn: autoSummaryEn,
         contentHi: articleForm.contentHi,
         contentEn: articleForm.contentEn,
         slug: `chitwani-${Date.now()}`,
@@ -124,107 +153,175 @@ export default function AdminMeditationPage() {
         readTime: articleForm.readTime,
         status: "published",
       });
-      await store.saveToStorage("prannath_articles_v2", store.getArticles());
-      showToast(isEn ? "✓ New Chitwani Article added and saved to database!" : "✓ नया चितवनी लेख डेटाबेस में जुड़ गया!");
     }
+
+    const ok = await store.saveToStorage("prannath_articles_v2", store.getArticles());
     setArticles(store.getChitwaniArticles());
     setIsSaving(false);
+
+    if (!ok) {
+      showToast(
+        isEn
+          ? "⚠️ Server database save failed!"
+          : "⚠️ सर्वर डेटाबेस में सेव नहीं हो सका!",
+        true
+      );
+      return;
+    }
+
+    showToast(
+      editingId
+        ? isEn
+          ? "✓ Chitwani Article updated and saved to server database!"
+          : "✓ चितवनी लेख सर्वर डेटाबेस में अपडेट हो गया!"
+        : isEn
+        ? "✓ New Chitwani Article added and saved to server database!"
+        : "✓ नया चितवनी लेख सर्वर डेटाबेस में जुड़ गया!"
+    );
+    resetForms();
     setShowAddForm(false);
   };
 
   const handleSaveBook = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSaving(true);
+    const payload = {
+      titleHi: bookForm.titleHi,
+      titleEn: bookForm.titleEn,
+      descriptionHi: bookForm.descriptionHi,
+      descriptionEn: bookForm.descriptionEn,
+      author: bookForm.author,
+      coverUrl: bookForm.coverUrl,
+      pdfUrl: bookForm.pdfUrl,
+      pages: Number(bookForm.pages) || 1,
+    };
+
     if (editingId) {
-      store.updateChitwaniBook(editingId, {
-        titleHi: bookForm.titleHi,
-        titleEn: bookForm.titleEn,
-        descriptionHi: bookForm.descriptionHi,
-        descriptionEn: bookForm.descriptionEn,
-        author: bookForm.author,
-        coverUrl: bookForm.coverUrl,
-        pdfUrl: bookForm.pdfUrl,
-        pages: Number(bookForm.pages),
-      });
-      await store.saveToStorage("prannath_chitwani_books_v2", store.getChitwaniBooks());
-      showToast(isEn ? "✓ Chitwani Book updated and saved to database!" : "✓ चितवनी पुस्तक डेटाबेस में अपडेट हो गई!");
-      setEditingId(null);
+      store.updateChitwaniBook(editingId, payload);
     } else {
-      store.addChitwaniBook({
-        titleHi: bookForm.titleHi,
-        titleEn: bookForm.titleEn,
-        descriptionHi: bookForm.descriptionHi,
-        descriptionEn: bookForm.descriptionEn,
-        author: bookForm.author,
-        coverUrl: bookForm.coverUrl,
-        pdfUrl: bookForm.pdfUrl,
-        pages: Number(bookForm.pages),
-      });
-      await store.saveToStorage("prannath_chitwani_books_v2", store.getChitwaniBooks());
-      showToast(isEn ? "✓ New Chitwani Book added and saved to database!" : "✓ नई चितवनी पुस्तक डेटाबेस में जुड़ गई!");
+      store.addChitwaniBook(payload);
     }
+
+    const ok = await store.saveToStorage(
+      "prannath_chitwani_books_v2",
+      store.getChitwaniBooks()
+    );
     setBooks(store.getChitwaniBooks());
     setIsSaving(false);
+
+    if (!ok) {
+      showToast(
+        isEn
+          ? "⚠️ Server database save failed!"
+          : "⚠️ सर्वर डेटाबेस में सेव नहीं हो सका!",
+        true
+      );
+      return;
+    }
+
+    showToast(
+      editingId
+        ? isEn
+          ? "✓ Chitwani Book updated and saved to server database!"
+          : "✓ चितवनी पुस्तक सर्वर डेटाबेस में अपडेट हो गई!"
+        : isEn
+        ? "✓ New Chitwani Book added and saved to server database!"
+        : "✓ नई चितवनी पुस्तक सर्वर डेटाबेस में जुड़ गई!"
+    );
+    resetForms();
     setShowAddForm(false);
   };
 
   const handleSaveVideo = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSaving(true);
+    const parsedYoutubeId = extractYouTubeId(videoForm.youtubeId);
+    const payload = {
+      titleHi: videoForm.titleHi,
+      titleEn: videoForm.titleEn,
+      youtubeId: parsedYoutubeId,
+      speaker: videoForm.speaker,
+      duration: videoForm.duration,
+      descriptionHi: videoForm.descriptionHi,
+      descriptionEn: videoForm.descriptionEn,
+    };
+
     if (editingId) {
-      store.updateChitwaniVideo(editingId, {
-        titleHi: videoForm.titleHi,
-        titleEn: videoForm.titleEn,
-        youtubeId: videoForm.youtubeId,
-        speaker: videoForm.speaker,
-        duration: videoForm.duration,
-        descriptionHi: videoForm.descriptionHi,
-        descriptionEn: videoForm.descriptionEn,
-      });
-      await store.saveToStorage("prannath_chitwani_videos_v2", store.getChitwaniVideos());
-      showToast(isEn ? "✓ Chitwani Video updated and saved to database!" : "✓ चितवनी वीडियो डेटाबेस में अपडेट हो गया!");
-      setEditingId(null);
+      store.updateChitwaniVideo(editingId, payload);
     } else {
-      store.addChitwaniVideo({
-        titleHi: videoForm.titleHi,
-        titleEn: videoForm.titleEn,
-        youtubeId: videoForm.youtubeId,
-        speaker: videoForm.speaker,
-        duration: videoForm.duration,
-        descriptionHi: videoForm.descriptionHi,
-        descriptionEn: videoForm.descriptionEn,
-      });
-      await store.saveToStorage("prannath_chitwani_videos_v2", store.getChitwaniVideos());
-      showToast(isEn ? "✓ New Chitwani Video added and saved to database!" : "✓ नया चितवनी वीडियो डेटाबेस में जुड़ गया!");
+      store.addChitwaniVideo(payload);
     }
+
+    const ok = await store.saveToStorage(
+      "prannath_chitwani_videos_v2",
+      store.getChitwaniVideos()
+    );
     setVideos(store.getChitwaniVideos());
     setIsSaving(false);
+
+    if (!ok) {
+      showToast(
+        isEn
+          ? "⚠️ Server database save failed!"
+          : "⚠️ सर्वर डेटाबेस में सेव नहीं हो सका!",
+        true
+      );
+      return;
+    }
+
+    showToast(
+      editingId
+        ? isEn
+          ? "✓ Chitwani Video updated and saved to server database!"
+          : "✓ चितवनी वीडियो सर्वर डेटाबेस में अपडेट हो गया!"
+        : isEn
+        ? "✓ New Chitwani Video added and saved to server database!"
+        : "✓ नया चितवनी वीडियो सर्वर डेटाबेस में जुड़ गया!"
+    );
+    resetForms();
     setShowAddForm(false);
   };
 
   const confirmDelete = async () => {
     if (!deleteCandidate) return;
     setIsSaving(true);
+    let ok = false;
     if (deleteCandidate.type === "article") {
       store.deleteArticle(deleteCandidate.item.id);
-      await store.saveToStorage("prannath_articles_v2", store.getArticles());
+      ok = await store.saveToStorage("prannath_articles_v2", store.getArticles());
       setArticles(store.getChitwaniArticles());
     } else if (deleteCandidate.type === "book") {
       store.deleteChitwaniBook(deleteCandidate.item.id);
-      await store.saveToStorage("prannath_chitwani_books_v2", store.getChitwaniBooks());
+      ok = await store.saveToStorage(
+        "prannath_chitwani_books_v2",
+        store.getChitwaniBooks()
+      );
       setBooks(store.getChitwaniBooks());
     } else if (deleteCandidate.type === "video") {
       store.deleteChitwaniVideo(deleteCandidate.item.id);
-      await store.saveToStorage("prannath_chitwani_videos_v2", store.getChitwaniVideos());
+      ok = await store.saveToStorage(
+        "prannath_chitwani_videos_v2",
+        store.getChitwaniVideos()
+      );
       setVideos(store.getChitwaniVideos());
     }
     setIsSaving(false);
     setDeleteCandidate(null);
-    showToast(isEn ? "✓ Item removed from database." : "✓ सामग्री डेटाबेस से हटा दी गई।");
+    showToast(
+      ok
+        ? isEn
+          ? "✓ Item removed from server database."
+          : "✓ सामग्री सर्वर डेटाबेस से हटा दी गई।"
+        : isEn
+        ? "⚠️ Failed to delete item from server database."
+        : "⚠️ सर्वर डेटाबेस से हटाने में त्रुटि!",
+      !ok
+    );
   };
 
   const handleEditArticle = (art: Article) => {
     setEditingId(art.id);
+    setArticleLangTab("hi");
     setArticleForm({
       titleHi: art.titleHi || "",
       titleEn: art.titleEn || "",
@@ -274,16 +371,49 @@ export default function AdminMeditationPage() {
   return (
     <div className="space-y-6 max-w-6xl">
       {/* Toast Notification Alert */}
-      {toastMessage && (
-        <div className="fixed top-20 right-6 z-50 flex items-center gap-3 p-4 rounded-2xl bg-gradient-to-r from-emerald-100 to-surface-2 border-2 border-emerald-400 shadow-2xl animate-bounce-short">
-          <div className="w-8 h-8 rounded-full bg-emerald-500/20 text-emerald-700 flex items-center justify-center border border-emerald-400">
-            <CheckCircle className="w-5 h-5 text-emerald-700" />
+      {toast && (
+        <div
+          className={`fixed top-20 right-6 z-50 flex items-center gap-3 p-4 rounded-2xl border-2 shadow-2xl animate-bounce-short ${
+            toast.isError
+              ? "bg-gradient-to-r from-red-100 to-surface-2 border-red-400"
+              : "bg-gradient-to-r from-emerald-100 to-surface-2 border-emerald-400"
+          }`}
+        >
+          <div
+            className={`w-8 h-8 rounded-full flex items-center justify-center border ${
+              toast.isError
+                ? "bg-red-500/20 text-red-700 border-red-400"
+                : "bg-emerald-500/20 text-emerald-700 border-emerald-400"
+            }`}
+          >
+            <CheckCircle
+              className={`w-5 h-5 ${
+                toast.isError ? "text-red-700" : "text-emerald-700"
+              }`}
+            />
           </div>
           <div>
-            <div className="text-xs font-bold text-emerald-700">{isEn ? "Database Updated" : "डेटाबेस अपडेट"}</div>
-            <div className="text-xs text-ink font-medium">{toastMessage}</div>
+            <div
+              className={`text-xs font-bold ${
+                toast.isError ? "text-red-700" : "text-emerald-700"
+              }`}
+            >
+              {toast.isError
+                ? isEn
+                  ? "Error"
+                  : "त्रुटि"
+                : isEn
+                ? "Database Updated"
+                : "डेटाबेस अपडेट"}
+            </div>
+            <div className="text-xs text-ink font-medium">{toast.text}</div>
           </div>
-          <button onClick={() => setToastMessage(null)} className="p-1 rounded-lg hover:bg-white/10 text-emerald-700 ml-2">
+          <button
+            onClick={() => setToast(null)}
+            className={`p-1 rounded-lg hover:bg-white/10 ml-2 ${
+              toast.isError ? "text-red-700" : "text-emerald-700"
+            }`}
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -297,9 +427,13 @@ export default function AdminMeditationPage() {
               <Trash2 className="w-6 h-6" />
             </div>
             <div>
-              <h3 className="text-lg font-bold text-ink mb-1">{isEn ? "Delete Item?" : "सामग्री हटाएं?"}</h3>
+              <h3 className="text-lg font-bold text-ink mb-1">
+                {isEn ? "Delete Item?" : "सामग्री हटाएं?"}
+              </h3>
               <p className="text-xs text-ink/70 leading-relaxed">
-                {isEn ? "Are you sure you want to permanently delete this item from the database?" : "क्या आप वाकई इसे डेटाबेस से हटाना चाहते हैं?"}
+                {isEn
+                  ? "Are you sure you want to permanently delete this item from the database?"
+                  : "क्या आप वाकई इसे डेटाबेस से हटाना चाहते हैं?"}
               </p>
             </div>
             <div className="flex items-center justify-center gap-3 pt-2">
@@ -347,8 +481,13 @@ export default function AdminMeditationPage() {
 
           <button
             onClick={() => {
-              setEditingId(null);
-              setShowAddForm(!showAddForm);
+              if (showAddForm) {
+                setShowAddForm(false);
+                resetForms();
+              } else {
+                resetForms();
+                setShowAddForm(true);
+              }
             }}
             className="px-4 py-2 rounded-xl bg-gold-gradient text-on-gold text-xs font-bold flex items-center gap-1.5 shadow-gold-sm hover:scale-105 transition-transform"
           >
@@ -367,12 +506,12 @@ export default function AdminMeditationPage() {
       </div>
 
       {/* Tab Navigation */}
-      <div className="flex gap-2 border-b border-line pb-3">
+      <div className="flex flex-wrap gap-2 border-b border-line pb-3">
         <button
           onClick={() => {
             setActiveTab("articles");
             setShowAddForm(false);
-            setEditingId(null);
+            resetForms();
           }}
           className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all ${
             activeTab === "articles"
@@ -388,7 +527,7 @@ export default function AdminMeditationPage() {
           onClick={() => {
             setActiveTab("books");
             setShowAddForm(false);
-            setEditingId(null);
+            resetForms();
           }}
           className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all ${
             activeTab === "books"
@@ -404,7 +543,7 @@ export default function AdminMeditationPage() {
           onClick={() => {
             setActiveTab("videos");
             setShowAddForm(false);
-            setEditingId(null);
+            resetForms();
           }}
           className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all ${
             activeTab === "videos"
@@ -417,40 +556,168 @@ export default function AdminMeditationPage() {
         </button>
       </div>
 
-      {/* Dynamic Tab Form */}
+      {/* Tab 1: Articles Form */}
       {showAddForm && activeTab === "articles" && (
-        <form onSubmit={handleSaveArticle} className="spiritual-glass-card rounded-2xl p-6 border-2 border-gold-400/50 space-y-4 animate-fade-in shadow-2xl bg-surface-2/80">
-          <h2 className="text-sm font-bold text-gold-700 uppercase tracking-wider">{isEn ? "Chitwani Article Details" : "चितवनी लेख विवरण"}</h2>
+        <form
+          onSubmit={handleSaveArticle}
+          className="spiritual-glass-card rounded-2xl p-6 border-2 border-gold-400/50 space-y-4 animate-fade-in shadow-2xl bg-surface-2/80"
+        >
+          <h2 className="text-sm font-bold text-gold-700 uppercase tracking-wider">
+            {editingId
+              ? isEn
+                ? "Edit Chitwani Article"
+                : "चितवनी लेख संपादित करें"
+              : isEn
+              ? "Chitwani Article Details"
+              : "चितवनी लेख विवरण"}
+          </h2>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-gold-700 mb-1">{isEn ? "Title (Hindi) *" : "शीर्षक (हिन्दी) *"}</label>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Title (Hindi) *" : "शीर्षक (हिन्दी) *"}
+              </label>
               <input
                 type="text"
                 required
                 value={articleForm.titleHi}
-                onChange={(e) => setArticleForm({ ...articleForm, titleHi: e.target.value })}
+                onChange={(e) =>
+                  setArticleForm({ ...articleForm, titleHi: e.target.value })
+                }
                 className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none font-devanagari"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-gold-700 mb-1">{isEn ? "Title (English)" : "शीर्षक (अंग्रेज़ी)"}</label>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Title (English)" : "शीर्षक (अंग्रेज़ी)"}
+              </label>
               <input
                 type="text"
                 value={articleForm.titleEn}
-                onChange={(e) => setArticleForm({ ...articleForm, titleEn: e.target.value })}
+                onChange={(e) =>
+                  setArticleForm({ ...articleForm, titleEn: e.target.value })
+                }
                 className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none"
               />
             </div>
           </div>
-          <div>
-            <label className="block text-xs font-semibold text-gold-700 mb-2">{isEn ? "Content (Hindi - Rich Text Editor) *" : "सम्पूर्ण लेख सामग्री (हिन्दी - रिच टेक्स्ट एडिटर) *"}</label>
-            <RichTextEditor
-              value={articleForm.contentHi}
-              onChange={(html) => setArticleForm({ ...articleForm, contentHi: html })}
-              placeholder="यहाँ विस्तृत ध्यान विधि या चितवनी लेख लिखें..."
-              minHeight="320px"
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Author / Peeth" : "लेखक / साधना पीठ"}
+              </label>
+              <input
+                type="text"
+                value={articleForm.author}
+                onChange={(e) =>
+                  setArticleForm({ ...articleForm, author: e.target.value })
+                }
+                className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none font-devanagari"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Read Time" : "पढ़ने का समय"}
+              </label>
+              <input
+                type="text"
+                value={articleForm.readTime}
+                onChange={(e) =>
+                  setArticleForm({ ...articleForm, readTime: e.target.value })
+                }
+                className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-surface-sunk/70 border border-line">
+            <ImageUploadField
+              label={isEn ? "Featured Image" : "मुख्य चित्र"}
+              value={articleForm.featuredImage}
+              onChange={(url) =>
+                setArticleForm({ ...articleForm, featuredImage: url })
+              }
             />
           </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Card Summary (Hindi)" : "संक्षिप्त सारांश (हिन्दी)"}
+              </label>
+              <textarea
+                rows={2}
+                value={articleForm.summaryHi}
+                onChange={(e) =>
+                  setArticleForm({ ...articleForm, summaryHi: e.target.value })
+                }
+                className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none font-devanagari resize-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Card Summary (English)" : "संक्षिप्त सारांश (English)"}
+              </label>
+              <textarea
+                rows={2}
+                value={articleForm.summaryEn}
+                onChange={(e) =>
+                  setArticleForm({ ...articleForm, summaryEn: e.target.value })
+                }
+                className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none resize-none"
+              />
+            </div>
+          </div>
+
+          {/* Language Toggle for Rich Text Content */}
+          <div className="space-y-2">
+            <div className="inline-flex p-1 rounded-xl bg-surface-sunk border border-line gap-1">
+              <button
+                type="button"
+                onClick={() => setArticleLangTab("hi")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                  articleLangTab === "hi"
+                    ? "bg-gold-gradient text-on-gold shadow-gold-sm"
+                    : "text-ink/70 hover:text-gold-700"
+                }`}
+              >
+                हिन्दी सामग्री *
+              </button>
+              <button
+                type="button"
+                onClick={() => setArticleLangTab("en")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                  articleLangTab === "en"
+                    ? "bg-gold-gradient text-on-gold shadow-gold-sm"
+                    : "text-ink/70 hover:text-gold-700"
+                }`}
+              >
+                English Content
+              </button>
+            </div>
+
+            {articleLangTab === "hi" ? (
+              <RichTextEditor
+                value={articleForm.contentHi}
+                onChange={(html) =>
+                  setArticleForm({ ...articleForm, contentHi: html })
+                }
+                placeholder="यहाँ विस्तृत ध्यान विधि या चितवनी लेख लिखें..."
+                minHeight="300px"
+              />
+            ) : (
+              <RichTextEditor
+                value={articleForm.contentEn}
+                onChange={(html) =>
+                  setArticleForm({ ...articleForm, contentEn: html })
+                }
+                placeholder="Write the English Chitwani meditation guide..."
+                minHeight="300px"
+              />
+            )}
+          </div>
+
           <div className="flex items-center gap-3 pt-2">
             <button
               type="submit"
@@ -458,39 +725,140 @@ export default function AdminMeditationPage() {
               className="px-6 py-2.5 rounded-xl bg-gold-gradient text-on-gold font-bold text-xs shadow-gold-sm flex items-center gap-1.5 hover:scale-105 transition-transform disabled:opacity-50"
             >
               <Save className={`w-4 h-4 ${isSaving ? "animate-spin" : ""}`} />
-              <span>{isSaving ? "Saving..." : isEn ? "Save Article" : "लेख सेव करें"}</span>
+              <span>
+                {isSaving
+                  ? isEn
+                    ? "Saving..."
+                    : "सेव हो रहा है..."
+                  : editingId
+                  ? isEn
+                    ? "Update Article"
+                    : "लेख अपडेट करें"
+                  : isEn
+                  ? "Save Article"
+                  : "लेख सेव करें"}
+              </span>
             </button>
-            <button type="button" disabled={isSaving} onClick={() => setShowAddForm(false)} className="px-4 py-2.5 rounded-xl bg-card border border-line text-xs text-ink/70">
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={() => {
+                setShowAddForm(false);
+                resetForms();
+              }}
+              className="px-4 py-2.5 rounded-xl bg-card border border-line text-xs text-ink/70"
+            >
               {isEn ? "Cancel" : "रद्द करें"}
             </button>
           </div>
         </form>
       )}
 
+      {/* Tab 2: Books Form */}
       {showAddForm && activeTab === "books" && (
-        <form onSubmit={handleSaveBook} className="spiritual-glass-card rounded-2xl p-6 border-2 border-gold-400/50 space-y-4 animate-fade-in shadow-2xl bg-surface-2/80">
-          <h2 className="text-sm font-bold text-gold-700 uppercase tracking-wider">{isEn ? "Chitwani Book Details" : "चितवनी ग्रन्थ विवरण"}</h2>
+        <form
+          onSubmit={handleSaveBook}
+          className="spiritual-glass-card rounded-2xl p-6 border-2 border-gold-400/50 space-y-4 animate-fade-in shadow-2xl bg-surface-2/80"
+        >
+          <h2 className="text-sm font-bold text-gold-700 uppercase tracking-wider">
+            {editingId
+              ? isEn
+                ? "Edit Chitwani Book"
+                : "चितवनी ग्रन्थ संपादित करें"
+              : isEn
+              ? "Chitwani Book Details"
+              : "चितवनी ग्रन्थ विवरण"}
+          </h2>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-gold-700 mb-1">{isEn ? "Book Title (Hindi) *" : "ग्रन्थ नाम (हिन्दी) *"}</label>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Book Title (Hindi) *" : "ग्रन्थ नाम (हिन्दी) *"}
+              </label>
               <input
                 type="text"
                 required
                 value={bookForm.titleHi}
-                onChange={(e) => setBookForm({ ...bookForm, titleHi: e.target.value })}
+                onChange={(e) =>
+                  setBookForm({ ...bookForm, titleHi: e.target.value })
+                }
                 className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none font-devanagari"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-gold-700 mb-1">{isEn ? "Book Title (English)" : "ग्रन्थ नाम (अंग्रेज़ी)"}</label>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Book Title (English)" : "ग्रन्थ नाम (अंग्रेज़ी)"}
+              </label>
               <input
                 type="text"
                 value={bookForm.titleEn}
-                onChange={(e) => setBookForm({ ...bookForm, titleEn: e.target.value })}
+                onChange={(e) =>
+                  setBookForm({ ...bookForm, titleEn: e.target.value })
+                }
                 className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none"
               />
             </div>
           </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Author / Publisher" : "लेखक / प्रकाशक"}
+              </label>
+              <input
+                type="text"
+                value={bookForm.author}
+                onChange={(e) =>
+                  setBookForm({ ...bookForm, author: e.target.value })
+                }
+                className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none font-devanagari"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Pages" : "पृष्ठ संख्या"}
+              </label>
+              <input
+                type="number"
+                min={1}
+                value={bookForm.pages}
+                onChange={(e) =>
+                  setBookForm({ ...bookForm, pages: Number(e.target.value) })
+                }
+                className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none font-mono"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Description (Hindi)" : "संक्षिप्त परिचय (हिन्दी)"}
+              </label>
+              <textarea
+                rows={2}
+                value={bookForm.descriptionHi}
+                onChange={(e) =>
+                  setBookForm({ ...bookForm, descriptionHi: e.target.value })
+                }
+                className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none font-devanagari resize-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Description (English)" : "संक्षिप्त परिचय (English)"}
+              </label>
+              <textarea
+                rows={2}
+                value={bookForm.descriptionEn}
+                onChange={(e) =>
+                  setBookForm({ ...bookForm, descriptionEn: e.target.value })
+                }
+                className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none resize-none"
+              />
+            </div>
+          </div>
+
           <div className="p-4 rounded-2xl bg-surface-sunk/70 border border-line space-y-4">
             <ImageUploadField
               label={isEn ? "Cover Photo *" : "कवर फोटो *"}
@@ -503,6 +871,7 @@ export default function AdminMeditationPage() {
               onChange={(url) => setBookForm({ ...bookForm, pdfUrl: url })}
             />
           </div>
+
           <div className="flex items-center gap-3 pt-2">
             <button
               type="submit"
@@ -510,40 +879,157 @@ export default function AdminMeditationPage() {
               className="px-6 py-2.5 rounded-xl bg-gold-gradient text-on-gold font-bold text-xs shadow-gold-sm flex items-center gap-1.5 hover:scale-105 transition-transform disabled:opacity-50"
             >
               <Save className={`w-4 h-4 ${isSaving ? "animate-spin" : ""}`} />
-              <span>{isSaving ? "Saving..." : isEn ? "Save Book" : "ग्रन्थ सेव करें"}</span>
+              <span>
+                {isSaving
+                  ? isEn
+                    ? "Saving..."
+                    : "सेव हो रहा है..."
+                  : editingId
+                  ? isEn
+                    ? "Update Book"
+                    : "ग्रन्थ अपडेट करें"
+                  : isEn
+                  ? "Save Book"
+                  : "ग्रन्थ सेव करें"}
+              </span>
             </button>
-            <button type="button" disabled={isSaving} onClick={() => setShowAddForm(false)} className="px-4 py-2.5 rounded-xl bg-card border border-line text-xs text-ink/70">
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={() => {
+                setShowAddForm(false);
+                resetForms();
+              }}
+              className="px-4 py-2.5 rounded-xl bg-card border border-line text-xs text-ink/70"
+            >
               {isEn ? "Cancel" : "रद्द करें"}
             </button>
           </div>
         </form>
       )}
 
+      {/* Tab 3: Videos Form */}
       {showAddForm && activeTab === "videos" && (
-        <form onSubmit={handleSaveVideo} className="spiritual-glass-card rounded-2xl p-6 border-2 border-gold-400/50 space-y-4 animate-fade-in shadow-2xl bg-surface-2/80">
-          <h2 className="text-sm font-bold text-gold-700 uppercase tracking-wider">{isEn ? "Chitwani Video Guide Details" : "चितवनी वीडियो विवरण"}</h2>
+        <form
+          onSubmit={handleSaveVideo}
+          className="spiritual-glass-card rounded-2xl p-6 border-2 border-gold-400/50 space-y-4 animate-fade-in shadow-2xl bg-surface-2/80"
+        >
+          <h2 className="text-sm font-bold text-gold-700 uppercase tracking-wider">
+            {editingId
+              ? isEn
+                ? "Edit Chitwani Video Guide"
+                : "चितवनी वीडियो संपादित करें"
+              : isEn
+              ? "Chitwani Video Guide Details"
+              : "चितवनी वीडियो विवरण"}
+          </h2>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-gold-700 mb-1">{isEn ? "Video Title (Hindi) *" : "वीडियो शीर्षक (हिन्दी) *"}</label>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Video Title (Hindi) *" : "वीडियो शीर्षक (हिन्दी) *"}
+              </label>
               <input
                 type="text"
                 required
                 value={videoForm.titleHi}
-                onChange={(e) => setVideoForm({ ...videoForm, titleHi: e.target.value })}
+                onChange={(e) =>
+                  setVideoForm({ ...videoForm, titleHi: e.target.value })
+                }
                 className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none font-devanagari"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-gold-700 mb-1">{isEn ? "YouTube Video ID *" : "यूट्यूब वीडियो ID *"}</label>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Video Title (English)" : "वीडियो शीर्षक (English)"}
+              </label>
+              <input
+                type="text"
+                value={videoForm.titleEn}
+                onChange={(e) =>
+                  setVideoForm({ ...videoForm, titleEn: e.target.value })
+                }
+                className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn
+                  ? "YouTube URL or Video ID *"
+                  : "यूट्यूब लिंक या Video ID *"}
+              </label>
               <input
                 type="text"
                 required
                 value={videoForm.youtubeId}
-                onChange={(e) => setVideoForm({ ...videoForm, youtubeId: e.target.value })}
+                onChange={(e) =>
+                  setVideoForm({ ...videoForm, youtubeId: e.target.value })
+                }
+                placeholder="https://youtube.com/watch?v=... or ID"
+                className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Speaker / Sant" : "वक्ता / संत"}
+              </label>
+              <input
+                type="text"
+                value={videoForm.speaker}
+                onChange={(e) =>
+                  setVideoForm({ ...videoForm, speaker: e.target.value })
+                }
+                className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none font-devanagari"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Duration" : "अवधि"}
+              </label>
+              <input
+                type="text"
+                value={videoForm.duration}
+                onChange={(e) =>
+                  setVideoForm({ ...videoForm, duration: e.target.value })
+                }
+                placeholder="25:00"
                 className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none font-mono"
               />
             </div>
           </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Description (Hindi)" : "विवरण (हिन्दी)"}
+              </label>
+              <textarea
+                rows={2}
+                value={videoForm.descriptionHi}
+                onChange={(e) =>
+                  setVideoForm({ ...videoForm, descriptionHi: e.target.value })
+                }
+                className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none font-devanagari resize-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Description (English)" : "विवरण (English)"}
+              </label>
+              <textarea
+                rows={2}
+                value={videoForm.descriptionEn}
+                onChange={(e) =>
+                  setVideoForm({ ...videoForm, descriptionEn: e.target.value })
+                }
+                className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none resize-none"
+              />
+            </div>
+          </div>
+
           <div className="flex items-center gap-3 pt-2">
             <button
               type="submit"
@@ -551,9 +1037,29 @@ export default function AdminMeditationPage() {
               className="px-6 py-2.5 rounded-xl bg-gold-gradient text-on-gold font-bold text-xs shadow-gold-sm flex items-center gap-1.5 hover:scale-105 transition-transform disabled:opacity-50"
             >
               <Save className={`w-4 h-4 ${isSaving ? "animate-spin" : ""}`} />
-              <span>{isSaving ? "Saving..." : isEn ? "Save Video" : "वीडियो सेव करें"}</span>
+              <span>
+                {isSaving
+                  ? isEn
+                    ? "Saving..."
+                    : "सेव हो रहा है..."
+                  : editingId
+                  ? isEn
+                    ? "Update Video"
+                    : "वीडियो अपडेट करें"
+                  : isEn
+                  ? "Save Video"
+                  : "वीडियो सेव करें"}
+              </span>
             </button>
-            <button type="button" disabled={isSaving} onClick={() => setShowAddForm(false)} className="px-4 py-2.5 rounded-xl bg-card border border-line text-xs text-ink/70">
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={() => {
+                setShowAddForm(false);
+                resetForms();
+              }}
+              className="px-4 py-2.5 rounded-xl bg-card border border-line text-xs text-ink/70"
+            >
               {isEn ? "Cancel" : "रद्द करें"}
             </button>
           </div>
@@ -575,7 +1081,9 @@ export default function AdminMeditationPage() {
               {activeTab === "articles" &&
                 articles.map((a) => (
                   <tr key={a.id} className="hover:bg-gold-500/5 transition-colors">
-                    <td className="p-3.5 font-bold text-ink">{isEn ? a.titleEn || a.titleHi : a.titleHi}</td>
+                    <td className="p-3.5 font-bold text-ink">
+                      {isEn ? a.titleEn || a.titleHi : a.titleHi}
+                    </td>
                     <td className="p-3.5 text-ink/70">{a.author}</td>
                     <td className="p-3.5 text-right">
                       <div className="flex items-center justify-end gap-1.5">
@@ -603,7 +1111,9 @@ export default function AdminMeditationPage() {
               {activeTab === "books" &&
                 books.map((b) => (
                   <tr key={b.id} className="hover:bg-gold-500/5 transition-colors">
-                    <td className="p-3.5 font-bold text-ink">{isEn ? b.titleEn || b.titleHi : b.titleHi}</td>
+                    <td className="p-3.5 font-bold text-ink">
+                      {isEn ? b.titleEn || b.titleHi : b.titleHi}
+                    </td>
                     <td className="p-3.5 text-ink/70">{b.author}</td>
                     <td className="p-3.5 text-right">
                       <div className="flex items-center justify-end gap-1.5">
@@ -631,7 +1141,9 @@ export default function AdminMeditationPage() {
               {activeTab === "videos" &&
                 videos.map((v) => (
                   <tr key={v.id} className="hover:bg-gold-500/5 transition-colors">
-                    <td className="p-3.5 font-bold text-ink">{isEn ? v.titleEn || v.titleHi : v.titleHi}</td>
+                    <td className="p-3.5 font-bold text-ink">
+                      {isEn ? v.titleEn || v.titleHi : v.titleHi}
+                    </td>
                     <td className="p-3.5 text-ink/70">{v.speaker}</td>
                     <td className="p-3.5 text-right">
                       <div className="flex items-center justify-end gap-1.5">

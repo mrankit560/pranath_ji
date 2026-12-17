@@ -88,3 +88,23 @@ export function formatEventDateRangeSafe(
 
   return `${start.day} ${months[start.month]} ${start.year} (${days[start.dayOfWeek]})`;
 }
+
+export function getLocalStartOfDayMs(dateInput?: string | Date | null): number | null {
+  const parsed = parseDateSafe(dateInput);
+  if (!parsed) return null;
+  return new Date(parsed.year, parsed.month, parsed.day, 0, 0, 0, 0).getTime();
+}
+
+export function getLocalEndOfDayMs(dateInput?: string | Date | null): number | null {
+  const parsed = parseDateSafe(dateInput);
+  if (!parsed) return null;
+  return new Date(parsed.year, parsed.month, parsed.day, 23, 59, 59, 999).getTime();
+}
+
+export function getTodayDateInputString(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}

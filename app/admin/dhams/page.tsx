@@ -10,24 +10,40 @@ import {
   Plus,
   Trash2,
   Edit3,
-  MapPin,
   ExternalLink,
   Save,
   X,
   Camera,
   Upload,
-  ChevronLeft,
-  ChevronRight,
   CheckCircle,
   Star,
-  Sparkles,
+  Building2,
+  Landmark,
 } from "lucide-react";
+
+const emptyForm = (nextOrder = 1) => ({
+  sectionType: "center" as "center" | "dham",
+  nameHi: "",
+  nameEn: "",
+  descriptionHi: "",
+  descriptionEn: "",
+  locationHi: "",
+  locationEn: "",
+  tagHi: "पावन आश्रम",
+  tagEn: "Holy Ashram",
+  mapUrl: "",
+  imageUrl: "/assets/sadhauli-mandir.jpg",
+  images: ["/assets/sadhauli-mandir.jpg"] as string[],
+  order: nextOrder,
+  featured: true,
+});
 
 export default function AdminDhamsPage() {
   const { language } = useI18n();
   const isEn = language === "en";
 
   const [dhams, setDhams] = useState<HolyDham[]>(() => store.getDhams());
+  const [filterType, setFilterType] = useState<"all" | "center" | "dham">("all");
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -36,22 +52,8 @@ export default function AdminDhamsPage() {
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingImages, setIsUploadingImages] = useState(false);
 
-  const [form, setForm] = useState({
-    nameHi: "",
-    nameEn: "",
-    descriptionHi: "",
-    descriptionEn: "",
-    location: "हरिद्वार, उत्तराखण्ड",
-    mapUrl: "https://maps.app.goo.gl/n5oY9okf86WyuiKN9?g_st=com.google.maps.preview.copy",
-    imageUrl: "/assets/sadhauli-dham-2.jpg",
-    images: ["/assets/sadhauli-dham-2.jpg"] as string[],
-    phone: "+91 99271 97390",
-    order: 1,
-    featured: true,
-  });
-
+  const [form, setForm] = useState(() => emptyForm(store.getDhams().length + 1));
   const [newImageUrl, setNewImageUrl] = useState("");
-  const [previewSlideIdx, setPreviewSlideIdx] = useState(0);
 
   useEffect(() => {
     setDhams(store.getDhams());
@@ -129,20 +131,17 @@ export default function AdminDhamsPage() {
 
   const handleRemoveImage = (indexToRemove: number) => {
     const updated = form.images.filter((_, idx) => idx !== indexToRemove);
+    const fallbackImg = "/assets/sadhauli-mandir.jpg";
     const newCover =
       form.images[indexToRemove] === form.imageUrl
-        ? updated[0] || "/assets/sadhauli-dham-2.jpg"
+        ? updated[0] || fallbackImg
         : form.imageUrl;
 
     setForm({
       ...form,
-      images: updated.length > 0 ? updated : ["/assets/sadhauli-dham-2.jpg"],
+      images: updated.length > 0 ? updated : [fallbackImg],
       imageUrl: newCover,
     });
-
-    if (previewSlideIdx >= updated.length) {
-      setPreviewSlideIdx(Math.max(0, updated.length - 1));
-    }
   };
 
   const handleSetCover = (imgUrl: string) => {
@@ -156,74 +155,65 @@ export default function AdminDhamsPage() {
     const validImages =
       form.images && form.images.length > 0
         ? form.images.filter((img) => img.trim() !== "")
-        : [form.imageUrl || "/assets/sadhauli-dham-2.jpg"];
+        : [form.imageUrl || "/assets/sadhauli-mandir.jpg"];
 
-    const primaryCover = form.imageUrl || validImages[0] || "/assets/sadhauli-dham-2.jpg";
+    const primaryCover =
+      form.imageUrl || validImages[0] || "/assets/sadhauli-mandir.jpg";
+    const displayLocation =
+      form.locationEn.trim() || form.locationHi.trim();
 
-    let savedId = editingId;
+    const payload = {
+      sectionType: form.sectionType,
+      nameHi: form.nameHi,
+      nameEn: form.nameEn,
+      descriptionHi: form.descriptionHi,
+      descriptionEn: form.descriptionEn,
+      location: displayLocation,
+      locationHi: form.locationHi || form.locationEn,
+      locationEn: form.locationEn || form.locationHi,
+      tagHi: form.tagHi,
+      tagEn: form.tagEn,
+      mapUrl: form.mapUrl,
+      imageUrl: primaryCover,
+      images: validImages,
+      order: Number(form.order) || 1,
+      featured: form.featured,
+    };
 
     if (editingId) {
-      store.updateDham(editingId, {
-        nameHi: form.nameHi,
-        nameEn: form.nameEn,
-        descriptionHi: form.descriptionHi,
-        descriptionEn: form.descriptionEn,
-        location: form.location,
-        mapUrl: form.mapUrl,
-        imageUrl: primaryCover,
-        images: validImages,
-        phone: form.phone,
-        order: Number(form.order),
-        featured: form.featured,
-      });
-      await store.saveToStorage("prannath_dhams_v2", store.getDhams());
+      store.updateDham(editingId, payload);
+      const ok = await store.saveToStorage("prannath_dhams_v2", store.getDhams());
       showToast(
-        isEn
-          ? `✓ Holy Dham "${form.nameEn || form.nameHi}" updated and saved to database!`
-          : `✓ पावन धाम "${form.nameHi}" की जानकारी डेटाबेस में सुरक्षित हो गई!`
+        ok
+          ? isEn
+            ? `✓ "${form.nameEn || form.nameHi}" updated and saved to server database!`
+            : `✓ "${form.nameHi}" सर्वर डेटाबेस में सुरक्षित होकर होमपेज पर प्रकाशित हो गया!`
+          : isEn
+          ? "⚠️ Server database save failed! Check Cloudflare R2/KV bindings."
+          : "⚠️ सर्वर डेटाबेस में सेव नहीं हो सका!"
       );
       setHighlightedId(editingId);
       setEditingId(null);
     } else {
-      const created = store.addDham({
-        nameHi: form.nameHi,
-        nameEn: form.nameEn,
-        descriptionHi: form.descriptionHi,
-        descriptionEn: form.descriptionEn,
-        location: form.location,
-        mapUrl: form.mapUrl,
-        imageUrl: primaryCover,
-        images: validImages,
-        phone: form.phone,
-        order: Number(form.order),
-        featured: form.featured,
-      });
-      savedId = created.id;
-      await store.saveToStorage("prannath_dhams_v2", store.getDhams());
+      const created = store.addDham(payload);
+      const ok = await store.saveToStorage("prannath_dhams_v2", store.getDhams());
       setHighlightedId(created.id);
       showToast(
-        isEn
-          ? `✓ New Holy Dham "${form.nameEn || form.nameHi}" added and saved to database!`
-          : `✓ नया धाम "${form.nameHi}" डेटाबेस में सफलतापूर्वक जुड़ गया!`
+        ok
+          ? isEn
+            ? `✓ "${form.nameEn || form.nameHi}" added and saved to server database!`
+            : `✓ "${form.nameHi}" सर्वर डेटाबेस में जुड़ गया!`
+          : isEn
+          ? "⚠️ Server database save failed! Check Cloudflare R2/KV bindings."
+          : "⚠️ सर्वर डेटाबेस में सेव नहीं हो सका!"
       );
     }
 
-    setDhams(store.getDhams());
+    const refreshed = store.getDhams();
+    setDhams(refreshed);
     setIsSaving(false);
     setShowAddForm(false);
-    setForm({
-      nameHi: "",
-      nameEn: "",
-      descriptionHi: "",
-      descriptionEn: "",
-      location: "",
-      mapUrl: "",
-      imageUrl: "/assets/sadhauli-dham-2.jpg",
-      images: ["/assets/sadhauli-dham-2.jpg"],
-      phone: "+91 99271 97390",
-      order: dhams.length + 1,
-      featured: true,
-    });
+    setForm(emptyForm(refreshed.length + 1));
   };
 
   const handleEdit = (dham: HolyDham) => {
@@ -231,22 +221,30 @@ export default function AdminDhamsPage() {
     const existingImages =
       dham.images && dham.images.length > 0
         ? dham.images
-        : [dham.imageUrl || "/assets/sadhauli-dham-2.jpg"];
+        : [dham.imageUrl || "/assets/sadhauli-mandir.jpg"];
+
+    const sectionType = dham.sectionType === "dham" ? "dham" : "center";
 
     setForm({
+      sectionType,
       nameHi: dham.nameHi || "",
       nameEn: dham.nameEn || "",
       descriptionHi: dham.descriptionHi || "",
       descriptionEn: dham.descriptionEn || "",
-      location: dham.location || "",
+      locationHi: dham.locationHi || dham.location || "",
+      locationEn: dham.locationEn || dham.location || "",
+      tagHi:
+        dham.tagHi ||
+        (sectionType === "dham" ? "पावन धाम" : "पावन आश्रम"),
+      tagEn:
+        dham.tagEn ||
+        (sectionType === "dham" ? "Supreme Dham" : "Holy Ashram"),
       mapUrl: dham.mapUrl || "",
       imageUrl: dham.imageUrl || existingImages[0],
       images: existingImages,
-      phone: dham.phone || "+91 99271 97390",
       order: dham.order || 1,
       featured: dham.featured ?? true,
     });
-    setPreviewSlideIdx(0);
     setShowAddForm(true);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -256,16 +254,29 @@ export default function AdminDhamsPage() {
     const name = deleteCandidate.nameHi || deleteCandidate.nameEn;
     setIsSaving(true);
     store.deleteDham(deleteCandidate.id);
-    await store.saveToStorage("prannath_dhams_v2", store.getDhams());
+    const ok = await store.saveToStorage("prannath_dhams_v2", store.getDhams());
     setDhams(store.getDhams());
     setIsSaving(false);
     setDeleteCandidate(null);
     showToast(
-      isEn
-        ? `✓ Holy Dham "${name}" deleted from database.`
-        : `✓ पावन धाम "${name}" डेटाबेस से हटा दिया गया।`
+      ok
+        ? isEn
+          ? `✓ "${name}" deleted from server database.`
+          : `✓ "${name}" सर्वर डेटाबेस से हटा दिया गया।`
+        : isEn
+        ? "⚠️ Failed to delete from server database."
+        : "⚠️ सर्वर डेटाबेस से हटाने में त्रुटि!"
     );
   };
+
+  const visibleDhams = dhams.filter((d) => {
+    if (filterType === "all") return true;
+    const type = d.sectionType === "dham" ? "dham" : "center";
+    return type === filterType;
+  });
+
+  const centersCount = dhams.filter((d) => d.sectionType !== "dham").length;
+  const supremeCount = dhams.filter((d) => d.sectionType === "dham").length;
 
   return (
     <div className="space-y-6 max-w-6xl">
@@ -278,7 +289,7 @@ export default function AdminDhamsPage() {
             </div>
             <div>
               <h3 className="text-lg font-bold text-ink mb-1">
-                {isEn ? "Delete Holy Dham?" : "पावन धाम हटाएं?"}
+                {isEn ? "Delete Entry?" : "प्रविष्टि हटाएं?"}
               </h3>
               <p className="text-xs text-ink/70 leading-relaxed">
                 {isEn
@@ -316,9 +327,7 @@ export default function AdminDhamsPage() {
             <div className="text-xs font-bold text-emerald-700">
               {isEn ? "Database Updated" : "डेटाबेस अपडेट"}
             </div>
-            <div className="text-xs text-ink font-medium">
-              {toastMessage}
-            </div>
+            <div className="text-xs text-ink font-medium">{toastMessage}</div>
           </div>
           <button
             onClick={() => setToastMessage(null)}
@@ -333,29 +342,46 @@ export default function AdminDhamsPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-line">
         <div>
           <h1 className="text-2xl font-bold text-gold-gradient font-spiritual-heading">
-            {isEn ? "Holy Dhams & Spiritual Centers CMS" : "पवित्र धाम एवं साधना केंद्र प्रबंधन"}
+            {isEn
+              ? "Holy Dhams & Spiritual Centers CMS"
+              : "पवित्र धाम एवं साधना केंद्र प्रबंधन"}
           </h1>
           <p className="text-xs text-ink/60 mt-1">
             {isEn
-              ? "Manage sacred Prannathi Dhams (Sadhauli, Navtanpuri, Mahamangalapuri, Padmavatipuri) & Spiritual Centers"
-              : "चार पावन धाम (पन्ना, जामनगर, सूरत, नौतनपुरी) एवं साधना केंद्र (साढौली धाम, गोंदर धाम आदि) की तस्वीरें, स्लाइडर, मैप्स व विवरण प्रबंधित करें"}
+              ? "Directly powers both homepage carousels: Spiritual & Seva Centers and Supreme Dhams"
+              : "होमपेज के दोनों कैरोसेल स्लाइडर (आध्यात्मिक सेवा केंद्र एवं परम पावन धाम) को यहाँ से सीधे संपादित करें"}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Link
-            href="/#dhams"
+            href="/#spiritual-centers"
             target="_blank"
-            className="px-3.5 py-2 rounded-xl bg-card border border-line text-gold-700 text-xs font-semibold hover:bg-gold-500/10 flex items-center gap-1.5 transition-colors"
+            className="px-3 py-2 rounded-xl bg-card border border-line text-gold-700 text-xs font-semibold hover:bg-gold-500/10 flex items-center gap-1.5 transition-colors"
           >
             <ExternalLink className="w-3.5 h-3.5" />
-            <span>{isEn ? "View Dhams on Site ↗" : "धाम वेबसाइट पर देखें ↗"}</span>
+            <span>{isEn ? "Centers Carousel ↗" : "सेवा केंद्र देखें ↗"}</span>
+          </Link>
+
+          <Link
+            href="/#holy-dhams"
+            target="_blank"
+            className="px-3 py-2 rounded-xl bg-card border border-line text-gold-700 text-xs font-semibold hover:bg-gold-500/10 flex items-center gap-1.5 transition-colors"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            <span>{isEn ? "Dhams Carousel ↗" : "पावन धाम देखें ↗"}</span>
           </Link>
 
           <button
             onClick={() => {
-              setEditingId(null);
-              setShowAddForm(!showAddForm);
+              if (showAddForm) {
+                setShowAddForm(false);
+                setEditingId(null);
+              } else {
+                setEditingId(null);
+                setForm(emptyForm(dhams.length + 1));
+                setShowAddForm(true);
+              }
             }}
             className="px-4 py-2 rounded-xl bg-gold-gradient text-on-gold text-xs font-bold flex items-center gap-1.5 shadow-gold-sm hover:scale-105 transition-transform"
           >
@@ -366,11 +392,58 @@ export default function AdminDhamsPage() {
                   ? "Close Form"
                   : "फॉर्म बंद करें"
                 : isEn
-                ? "Add New Dham"
-                : "नया धाम जोड़ें"}
+                ? "Add Center / Dham"
+                : "नया केंद्र / धाम जोड़ें"}
             </span>
           </button>
         </div>
+      </div>
+
+      {/* Filter Tabs */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setFilterType("all")}
+          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${
+            filterType === "all"
+              ? "bg-gold-gradient text-on-gold shadow-gold-sm"
+              : "bg-card border border-line text-ink/75 hover:text-gold-700"
+          }`}
+        >
+          {isEn ? `All (${dhams.length})` : `सभी (${dhams.length})`}
+        </button>
+        <button
+          type="button"
+          onClick={() => setFilterType("center")}
+          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all ${
+            filterType === "center"
+              ? "bg-gold-gradient text-on-gold shadow-gold-sm"
+              : "bg-card border border-line text-ink/75 hover:text-gold-700"
+          }`}
+        >
+          <Building2 className="w-3.5 h-3.5" />
+          <span>
+            {isEn
+              ? `Spiritual Centers (${centersCount})`
+              : `आध्यात्मिक सेवा केंद्र (${centersCount})`}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setFilterType("dham")}
+          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all ${
+            filterType === "dham"
+              ? "bg-gold-gradient text-on-gold shadow-gold-sm"
+              : "bg-card border border-line text-ink/75 hover:text-gold-700"
+          }`}
+        >
+          <Landmark className="w-3.5 h-3.5" />
+          <span>
+            {isEn
+              ? `Supreme Dhams (${supremeCount})`
+              : `परम पावन धाम (${supremeCount})`}
+          </span>
+        </button>
       </div>
 
       {/* Add / Edit Form */}
@@ -383,11 +456,11 @@ export default function AdminDhamsPage() {
             <h2 className="text-base font-bold text-gold-700 font-spiritual-heading">
               {editingId
                 ? isEn
-                  ? "Edit Holy Dham Details"
-                  : "पावन धाम विवरण संपादित करें"
+                  ? "Edit Center / Dham Details"
+                  : "केंद्र / धाम विवरण संपादित करें"
                 : isEn
-                ? "Add New Holy Dham to Portal"
-                : "पोर्टल में नया पावन धाम जोड़ें"}
+                ? "Add New Center or Holy Dham"
+                : "नया केंद्र या पावन धाम जोड़ें"}
             </h2>
             <button
               type="button"
@@ -401,24 +474,82 @@ export default function AdminDhamsPage() {
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-semibold text-gold-700 mb-1">
-                {isEn ? "Dham Name (Hindi) *" : "धाम का नाम (हिन्दी) *"}
+                {isEn ? "Homepage Carousel Section *" : "होमपेज सेक्शन *"}
+              </label>
+              <select
+                value={form.sectionType}
+                onChange={(e) => {
+                  const nextType = e.target.value as "center" | "dham";
+                  setForm({
+                    ...form,
+                    sectionType: nextType,
+                    tagHi: nextType === "dham" ? "पावन धाम" : "पावन आश्रम",
+                    tagEn: nextType === "dham" ? "Supreme Dham" : "Holy Ashram",
+                  });
+                }}
+                className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none"
+              >
+                <option value="center">
+                  {isEn
+                    ? "Spiritual & Seva Centers"
+                    : "आध्यात्मिक सेवा केंद्र"}
+                </option>
+                <option value="dham">
+                  {isEn
+                    ? "Supreme Dhams (Nijanand Sampradaya)"
+                    : "परम पावन धाम (निजानंद सम्प्रदाय)"}
+                </option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Tag / Badge (Hindi)" : "टैग / पहचान (हिन्दी)"}
               </label>
               <input
                 type="text"
-                required
-                value={form.nameHi}
-                onChange={(e) => setForm({ ...form, nameHi: e.target.value })}
-                placeholder="उदा. श्री निजानंद आश्रम साढौली धाम"
+                value={form.tagHi}
+                onChange={(e) => setForm({ ...form, tagHi: e.target.value })}
+                placeholder="पावन आश्रम / आद्य धर्मपीठ"
                 className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none font-devanagari"
               />
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-gold-700 mb-1">
-                {isEn ? "Dham Name (English) *" : "धाम का नाम (अंग्रेज़ी) *"}
+                {isEn ? "Tag / Badge (English)" : "टैग / पहचान (English)"}
+              </label>
+              <input
+                type="text"
+                value={form.tagEn}
+                onChange={(e) => setForm({ ...form, tagEn: e.target.value })}
+                placeholder="Holy Ashram / Prime Dharmapeeth"
+                className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Name (Hindi) *" : "नाम (हिन्दी) *"}
+              </label>
+              <input
+                type="text"
+                required
+                value={form.nameHi}
+                onChange={(e) => setForm({ ...form, nameHi: e.target.value })}
+                placeholder="उदा. श्री निजानन्द आश्रम साढौली धाम"
+                className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none font-devanagari"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Name (English) *" : "नाम (अंग्रेज़ी) *"}
               </label>
               <input
                 type="text"
@@ -431,24 +562,38 @@ export default function AdminDhamsPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
             <div>
               <label className="block text-xs font-semibold text-gold-700 mb-1">
-                {isEn ? "Location / City *" : "स्थान / शहर *"}
+                {isEn ? "Location (Hindi) *" : "स्थान (हिन्दी) *"}
               </label>
               <input
                 type="text"
                 required
-                value={form.location}
-                onChange={(e) => setForm({ ...form, location: e.target.value })}
-                placeholder="उदा. हरिद्वार, उत्तराखण्ड"
+                value={form.locationHi}
+                onChange={(e) => setForm({ ...form, locationHi: e.target.value })}
+                placeholder="हरिद्वार, उत्तराखंड"
+                className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none font-devanagari"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "Location (English) *" : "स्थान (English) *"}
+              </label>
+              <input
+                type="text"
+                required
+                value={form.locationEn}
+                onChange={(e) => setForm({ ...form, locationEn: e.target.value })}
+                placeholder="Haridwar, Uttarakhand"
                 className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none"
               />
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-gold-700 mb-1">
-                {isEn ? "Google Maps URL *" : "गूगल मैप्स लिंक (Google Maps URL) *"}
+                {isEn ? "Google Maps URL *" : "गूगल मैप्स लिंक *"}
               </label>
               <input
                 type="text"
@@ -462,36 +607,58 @@ export default function AdminDhamsPage() {
 
             <div>
               <label className="block text-xs font-semibold text-gold-700 mb-1">
-                {isEn ? "Contact Phone" : "संपर्क फोन नंबर"}
+                {isEn ? "Display Order" : "प्रदर्शन क्रम"}
               </label>
               <input
-                type="text"
-                value={form.phone}
-                onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                placeholder="+91 99271 97390"
+                type="number"
+                min={1}
+                value={form.order}
+                onChange={(e) =>
+                  setForm({ ...form, order: Number(e.target.value) })
+                }
                 className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none font-mono"
               />
             </div>
           </div>
 
-          {/* Multiple Photo Gallery & Cover Selector */}
+          {/* Photo Gallery & Cover Selector */}
           <div className="p-4 sm:p-5 rounded-2xl bg-surface-sunk/70 border border-line space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-line pb-3">
               <div>
                 <h3 className="text-xs font-bold text-gold-700 uppercase tracking-wider flex items-center gap-1.5">
                   <Camera className="w-4 h-4 text-gold-700" />
-                  <span>{isEn ? "Dham Photo Gallery & Slider Images" : "धाम फोटो गैलरी एवं स्लाइडर तस्वीरें"}</span>
+                  <span>
+                    {isEn
+                      ? "Card Photo & Gallery"
+                      : "कवर फोटो एवं गैलरी"}
+                  </span>
                 </h3>
                 <p className="text-[11px] text-ink/60">
                   {isEn
-                    ? "Upload multiple high-resolution photos of the temple, mandir complex, and events"
-                    : "मंदिर, आश्रम परिसर एवं आयोजनों की एक से अधिक तस्वीरें अपलोड करें"}
+                    ? "Upload photos and choose the cover image shown in the homepage carousel"
+                    : "फोटो अपलोड करें और होमपेज स्लाइडर के लिए मुख्य कवर फोटो चुनें"}
                 </p>
               </div>
 
-              <label className={`cursor-pointer px-3 py-1.5 rounded-xl bg-gold-gradient text-on-gold text-xs font-bold flex items-center gap-1.5 shadow-gold-sm hover:scale-105 transition-transform self-start sm:self-auto ${isUploadingImages ? "opacity-60 pointer-events-none" : ""}`}>
-                <Upload className={`w-3.5 h-3.5 ${isUploadingImages ? "animate-spin" : ""}`} />
-                <span>{isUploadingImages ? (isEn ? "Uploading..." : "अपलोड हो रहा है...") : (isEn ? "Upload Photos" : "तस्वीरें अपलोड करें")}</span>
+              <label
+                className={`cursor-pointer px-3 py-1.5 rounded-xl bg-gold-gradient text-on-gold text-xs font-bold flex items-center gap-1.5 shadow-gold-sm hover:scale-105 transition-transform self-start sm:self-auto ${
+                  isUploadingImages ? "opacity-60 pointer-events-none" : ""
+                }`}
+              >
+                <Upload
+                  className={`w-3.5 h-3.5 ${
+                    isUploadingImages ? "animate-spin" : ""
+                  }`}
+                />
+                <span>
+                  {isUploadingImages
+                    ? isEn
+                      ? "Uploading..."
+                      : "अपलोड हो रहा है..."
+                    : isEn
+                    ? "Upload Photos"
+                    : "तस्वीरें अपलोड करें"}
+                </span>
                 <input
                   type="file"
                   multiple
@@ -509,7 +676,11 @@ export default function AdminDhamsPage() {
                 type="text"
                 value={newImageUrl}
                 onChange={(e) => setNewImageUrl(e.target.value)}
-                placeholder={isEn ? "Or paste image web URL (https://...)" : "या वेब फोटो लिंक (URL) पेस्ट करें"}
+                placeholder={
+                  isEn
+                    ? "Or paste image web URL (https://...)"
+                    : "या वेब फोटो लिंक (URL) पेस्ट करें"
+                }
                 className="flex-1 p-2 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none"
               />
               <button
@@ -529,10 +700,17 @@ export default function AdminDhamsPage() {
                   <div
                     key={idx}
                     className={`group relative rounded-xl overflow-hidden aspect-[4/3] bg-scrim/60 border-2 transition-all ${
-                      isCover ? "border-gold-400 ring-2 ring-gold-400/40 shadow-lg" : "border-line hover:border-gold-500/50"
+                      isCover
+                        ? "border-gold-400 ring-2 ring-gold-400/40 shadow-lg"
+                        : "border-line hover:border-gold-500/50"
                     }`}
                   >
-                    <Image src={img} alt={`Dham Photo ${idx + 1}`} fill className="object-cover" />
+                    <Image
+                      src={img}
+                      alt={`Dham Photo ${idx + 1}`}
+                      fill
+                      className="object-cover"
+                    />
 
                     {isCover && (
                       <div className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-gold-500 text-on-gold text-[9px] font-extrabold flex items-center gap-0.5 shadow">
@@ -566,18 +744,42 @@ export default function AdminDhamsPage() {
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-gold-700 mb-1">
-              {isEn ? "Description & Spiritual Importance (Hindi) *" : "धाम परिचय एवं आध्यात्मिक महत्व (हिन्दी) *"}
-            </label>
-            <textarea
-              rows={3}
-              required
-              value={form.descriptionHi}
-              onChange={(e) => setForm({ ...form, descriptionHi: e.target.value })}
-              placeholder="इस पावन धाम का परिचय एवं साधना महत्व..."
-              className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none font-devanagari resize-none"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn
+                  ? "Description & Importance (Hindi) *"
+                  : "परिचय एवं आध्यात्मिक महत्व (हिन्दी) *"}
+              </label>
+              <textarea
+                rows={4}
+                required
+                value={form.descriptionHi}
+                onChange={(e) =>
+                  setForm({ ...form, descriptionHi: e.target.value })
+                }
+                placeholder="इस पावन धाम का परिचय एवं साधना महत्व..."
+                className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none font-devanagari resize-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn
+                  ? "Description & Importance (English) *"
+                  : "परिचय एवं महत्व (English) *"}
+              </label>
+              <textarea
+                rows={4}
+                required
+                value={form.descriptionEn}
+                onChange={(e) =>
+                  setForm({ ...form, descriptionEn: e.target.value })
+                }
+                placeholder="Sacred importance and details shown when tapping the card..."
+                className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none resize-none"
+              />
+            </div>
           </div>
 
           {/* Action Buttons */}
@@ -595,11 +797,11 @@ export default function AdminDhamsPage() {
                     : "डेटाबेस में सहेजा जा रहा है..."
                   : editingId
                   ? isEn
-                    ? "Update Dham"
-                    : "धाम अपडेट करें"
+                    ? "Update Entry"
+                    : "अपडेट करें"
                   : isEn
-                  ? "Save Dham"
-                  : "धाम सेव करें"}
+                  ? "Save Entry"
+                  : "सेव करें"}
               </span>
             </button>
             <button
@@ -621,17 +823,18 @@ export default function AdminDhamsPage() {
             <thead className="bg-surface-sunk border-b border-line text-gold-700 uppercase tracking-wider font-semibold">
               <tr>
                 <th className="p-3.5">{isEn ? "Cover & Name" : "कवर फोटो व नाम"}</th>
-                <th className="p-3.5">{isEn ? "Gallery" : "गैलरी तस्वीरें"}</th>
+                <th className="p-3.5">{isEn ? "Section" : "सेक्शन"}</th>
                 <th className="p-3.5">{isEn ? "Location" : "स्थान"}</th>
                 <th className="p-3.5">{isEn ? "Google Maps" : "गूगल मैप्स"}</th>
                 <th className="p-3.5 text-right">{isEn ? "Actions" : "कार्य"}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gold-500/10">
-              {dhams.map((dham) => {
-                const photosCount = (dham.images && dham.images.length) || 1;
-                const coverPhoto = dham.imageUrl || dham.images?.[0] || "/assets/sadhauli-dham-2.jpg";
+              {visibleDhams.map((dham) => {
+                const coverPhoto =
+                  dham.imageUrl || dham.images?.[0] || "/assets/sadhauli-mandir.jpg";
                 const isHighlighted = highlightedId === dham.id;
+                const isSupreme = dham.sectionType === "dham";
 
                 return (
                   <tr
@@ -644,26 +847,56 @@ export default function AdminDhamsPage() {
                   >
                     <td className="p-3.5 flex items-center gap-3">
                       <div className="relative w-12 h-10 rounded-lg overflow-hidden bg-black flex-shrink-0 border border-line">
-                        <Image src={coverPhoto} alt={dham.nameHi} fill className="object-cover" />
+                        <Image
+                          src={coverPhoto}
+                          alt={dham.nameHi}
+                          fill
+                          className="object-cover"
+                        />
                       </div>
                       <div className="min-w-0">
                         <span className="font-bold text-ink block truncate">
                           {isEn ? dham.nameEn : dham.nameHi}
                         </span>
-                        <span className="text-[10px] text-gold-muted block truncate">{dham.location}</span>
+                        <span className="text-[10px] text-gold-muted block truncate">
+                          #{dham.order} •{" "}
+                          {isEn
+                            ? dham.tagEn || (isSupreme ? "Supreme Dham" : "Holy Ashram")
+                            : dham.tagHi || (isSupreme ? "पावन धाम" : "पावन आश्रम")}
+                        </span>
                       </div>
                     </td>
 
                     <td className="p-3.5">
-                      <span className="px-2.5 py-1 rounded-full bg-gold-500/15 border border-gold-400/45 text-[11px] font-bold text-gold-700 inline-flex items-center gap-1">
-                        <Camera className="w-3 h-3 text-gold-700" />
+                      <span
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold inline-flex items-center gap-1 border ${
+                          isSupreme
+                            ? "bg-amber-500/15 border-amber-400/50 text-amber-800"
+                            : "bg-gold-500/15 border-gold-400/45 text-gold-700"
+                        }`}
+                      >
+                        {isSupreme ? (
+                          <Landmark className="w-3 h-3" />
+                        ) : (
+                          <Building2 className="w-3 h-3" />
+                        )}
                         <span>
-                          {photosCount} {isEn ? "Photos" : "तस्वीरें"}
+                          {isSupreme
+                            ? isEn
+                              ? "Supreme Dham"
+                              : "परम पावन धाम"
+                            : isEn
+                            ? "Spiritual Center"
+                            : "सेवा केंद्र"}
                         </span>
                       </span>
                     </td>
 
-                    <td className="p-3.5 text-ink/80">{dham.location}</td>
+                    <td className="p-3.5 text-ink/80">
+                      {isEn
+                        ? dham.locationEn || dham.location
+                        : dham.locationHi || dham.location}
+                    </td>
 
                     <td className="p-3.5">
                       <a
@@ -681,14 +914,14 @@ export default function AdminDhamsPage() {
                       <button
                         onClick={() => handleEdit(dham)}
                         className="p-1.5 rounded-lg border border-line text-gold-700 hover:bg-gold-500/20 hover:scale-105 transition-all shadow-sm"
-                        title={isEn ? "Edit Dham" : "संपादित करें"}
+                        title={isEn ? "Edit" : "संपादित करें"}
                       >
                         <Edit3 className="w-3.5 h-3.5" />
                       </button>
                       <button
                         onClick={() => setDeleteCandidate(dham)}
                         className="p-1.5 rounded-lg border border-red-500/30 text-red-700 hover:bg-red-500/20 hover:scale-105 transition-all shadow-sm"
-                        title={isEn ? "Delete Dham" : "हटाएं"}
+                        title={isEn ? "Delete" : "हटाएं"}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>

@@ -63,8 +63,13 @@ export default function LibraryPage() {
   ];
 
   const filteredBooks = books.filter((book) => {
+    if (book.published === false) return false;
     const matchesCategory =
-      selectedCategory === "all" || book.category === selectedCategory;
+      selectedCategory === "all" ||
+      book.category === selectedCategory ||
+      (selectedCategory === "other" &&
+        book.category !== "bitak_saheb" &&
+        book.category !== "tartam_vani");
     const title = (isEn ? book.titleEn : book.titleHi) || "";
     const author = (isEn ? book.authorEn : book.authorHi) || "";
     const q = searchQuery.toLowerCase();

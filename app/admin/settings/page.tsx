@@ -30,6 +30,7 @@ export default function AdminSettingsPage() {
 
   const [toast, setToast] = useState(false);
   const [authToast, setAuthToast] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
 
   // Security Credentials form state
@@ -54,12 +55,21 @@ export default function AdminSettingsPage() {
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSaveError(null);
     setIsSaving(true);
     store.updateSettings(settings);
-    await store.saveToStorage("prannath_settings_v2", settings);
+    const ok = await store.saveToStorage("prannath_settings_v2", settings);
     setIsSaving(false);
-    setToast(true);
-    setTimeout(() => setToast(false), 2500);
+    if (ok) {
+      setToast(true);
+      setTimeout(() => setToast(false), 2500);
+    } else {
+      setSaveError(
+        isEn
+          ? "Failed to save settings to server database."
+          : "सेटिंग्स सर्वर डेटाबेस में सेव नहीं हो सकीं।"
+      );
+    }
   };
 
   const handleUpdateCredentials = async (e: React.FormEvent) => {
@@ -75,6 +85,26 @@ export default function AdminSettingsPage() {
     }
 
     if (newPassword) {
+      if (!currentPassword) {
+        setAuthError(
+          isEn
+            ? "Please enter your current password to set a new password"
+            : "नया पासवर्ड सेट करने के लिए कृपया वर्तमान पासवर्ड दर्ज करें"
+        );
+        return;
+      }
+      const currentValid = await store.verifyAdminCredentials(
+        adminCreds.username || cleanUser,
+        currentPassword
+      );
+      if (!currentValid) {
+        setAuthError(
+          isEn
+            ? "Current password is incorrect"
+            : "वर्तमान पासवर्ड गलत है"
+        );
+        return;
+      }
       if (newPassword.length < 5) {
         setAuthError(
           isEn
@@ -97,8 +127,20 @@ export default function AdminSettingsPage() {
       email: cleanEmail,
       ...(newPassword ? { password: newPassword } : {}),
     });
-    await store.saveToStorage("prannath_admin_credentials_v2", store.getAdminCredentials());
+    const ok = await store.saveToStorage(
+      "prannath_admin_credentials_v2",
+      store.getAdminCredentials()
+    );
     setIsSaving(false);
+
+    if (!ok) {
+      setAuthError(
+        isEn
+          ? "Failed to save credentials to server database."
+          : "क्रेडेंशियल्स सर्वर डेटाबेस में सेव नहीं हो सके।"
+      );
+      return;
+    }
 
     setAuthToast(true);
     setCurrentPassword("");
@@ -134,7 +176,13 @@ export default function AdminSettingsPage() {
           {(toast || authToast) && (
             <span className="text-xs font-bold text-emerald-700 flex items-center gap-1 animate-fade-in">
               <CheckCircle className="w-4 h-4" />
-              {isEn ? "Saved successfully!" : "सफलतापूर्वक सुरक्षित किया गया!"}
+              {isEn ? "Saved to server!" : "सर्वर डेटाबेस में सुरक्षित!"}
+            </span>
+          )}
+          {saveError && (
+            <span className="text-xs font-bold text-red-700 flex items-center gap-1 animate-fade-in">
+              <AlertCircle className="w-4 h-4" />
+              {saveError}
             </span>
           )}
         </div>
@@ -193,10 +241,26 @@ export default function AdminSettingsPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-gold-500/10">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-gold-500/10">
             <div>
               <label className="block text-xs font-semibold text-gold-700 mb-1">
-                {isEn ? "New Password (Leave blank to keep current)" : "नया पासवर्ड (पुराना रखने हेतु खाली छोड़ें)"}
+                {isEn ? "Current Password (Required to change)" : "वर्तमान पासवर्ड (बदलने हेतु आवश्यक)"}
+              </label>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-gold-700 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full pl-9 pr-3 py-2 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-gold-700 mb-1">
+                {isEn ? "New Password (Leave blank to keep)" : "नया पासवर्ड (पुराना रखने हेतु खाली छोड़ें)"}
               </label>
               <div className="relative">
                 <Key className="w-4 h-4 text-gold-700 absolute left-3 top-1/2 -translate-y-1/2" />

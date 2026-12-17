@@ -121,11 +121,16 @@ export interface Article {
 
 export interface HolyDham {
   id: string;
+  sectionType?: "center" | "dham";
   nameHi: string;
   nameEn: string;
   descriptionHi: string;
   descriptionEn: string;
   location: string;
+  locationHi?: string;
+  locationEn?: string;
+  tagHi?: string;
+  tagEn?: string;
   mapUrl: string;
   imageUrl: string;
   images?: string[]; // Array of multiple photos for slider/carousel

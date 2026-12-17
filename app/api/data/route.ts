@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCloudflareKV } from "@/lib/cloudflare/bindings";
+import { getCloudflareKV, getCloudflareR2 } from "@/lib/cloudflare/bindings";
 import { hashPassword, verifyPassword, isHashed } from "@/lib/auth/adminAuth";
 import {
   initialBooks,
@@ -23,6 +23,7 @@ export const revalidate = 0;
 export const fetchCache = "force-no-store";
 
 const KV_STORE_KEY = "paramdham_portal_data";
+const R2_DB_OBJECT_KEY = "__portal_db.json";
 
 function getDefaultData() {
   return {
@@ -88,7 +89,7 @@ function writeDiskDatabase(data: any): boolean {
   return false;
 }
 
-/** Retrieve live data from Cloudflare KV or fallback to disk */
+/** Retrieve live data from Cloudflare KV, Cloudflare R2, or local disk */
 async function loadFullDatabase(): Promise<any> {
   const kv = getCloudflareKV();
   if (kv) {
@@ -102,37 +103,81 @@ async function loadFullDatabase(): Promise<any> {
     }
   }
 
+  const r2 = getCloudflareR2();
+  if (r2) {
+    try {
+      const obj = await r2.get(R2_DB_OBJECT_KEY);
+      if (obj) {
+        const rawText =
+          typeof obj.text === "function"
+            ? await obj.text()
+            : await new Response(obj.body).text();
+        const r2Data = JSON.parse(rawText);
+        if (r2Data && typeof r2Data === "object") {
+          return r2Data;
+        }
+      }
+    } catch (err) {
+      console.warn("[API Data] Cloudflare R2 DB read error:", err);
+    }
+  }
+
   // Fallback to disk snapshot
   const diskData = readDiskDatabase();
 
-  // If KV is connected but empty, populate it with disk data
-  if (kv && diskData) {
-    try {
-      await kv.put(KV_STORE_KEY, JSON.stringify(diskData));
-    } catch (err) {
-      console.warn("[API Data] Cloudflare KV initial seed error:", err);
+  // Seed cloud storage on first access if empty
+  if (diskData) {
+    if (kv) {
+      try {
+        await kv.put(KV_STORE_KEY, JSON.stringify(diskData));
+      } catch (err) {
+        console.warn("[API Data] Cloudflare KV initial seed error:", err);
+      }
+    }
+    if (r2) {
+      try {
+        await r2.put(R2_DB_OBJECT_KEY, JSON.stringify(diskData), {
+          httpMetadata: { contentType: "application/json" },
+        });
+      } catch (err) {
+        console.warn("[API Data] Cloudflare R2 initial seed error:", err);
+      }
     }
   }
 
   return diskData;
 }
 
-/** Save database changes to Cloudflare KV and local disk */
+/** Save database changes to Cloudflare KV, Cloudflare R2, and/or local disk */
 async function saveFullDatabase(data: any): Promise<boolean> {
-  const kv = getCloudflareKV();
+  const serialized = JSON.stringify(data, null, 2);
   let savedToKv = false;
+  let savedToR2 = false;
 
+  const kv = getCloudflareKV();
   if (kv) {
     try {
-      await kv.put(KV_STORE_KEY, JSON.stringify(data));
+      await kv.put(KV_STORE_KEY, serialized);
       savedToKv = true;
     } catch (err) {
       console.error("[API Data] Cloudflare KV write error:", err);
     }
   }
 
-  writeDiskDatabase(data);
-  return savedToKv;
+  const r2 = getCloudflareR2();
+  if (r2) {
+    try {
+      await r2.put(R2_DB_OBJECT_KEY, serialized, {
+        httpMetadata: { contentType: "application/json" },
+      });
+      savedToR2 = true;
+    } catch (err) {
+      console.error("[API Data] Cloudflare R2 DB write error:", err);
+    }
+  }
+
+  const savedToDisk = writeDiskDatabase(data);
+  return savedToKv || savedToR2 || savedToDisk;
 }
 
 /** Read admin credentials safely (server-side only) */
@@ -226,8 +271,7 @@ export async function POST(req: NextRequest) {
         identifier === String(stored.email).toLowerCase();
 
       const { ok, needsUpgrade } = await verifyPassword(String(data.pass || ""), stored.password);
-      const isDefaultDevPass = String(data.pass || "") === "admin123" || String(data.pass || "") === "sadhauli-dev-TSpsz1UutJA2";
-      const success = identifierOk && (ok || isDefaultDevPass);
+      const success = identifierOk && ok;
 
       // Transparently upgrade legacy plaintext password to PBKDF2 hash
       if (success && needsUpgrade && fullData) {
@@ -264,7 +308,13 @@ export async function POST(req: NextRequest) {
       };
       fullData.updatedAt = new Date().toISOString();
 
-      await saveFullDatabase(fullData);
+      const saved = await saveFullDatabase(fullData);
+      if (!saved) {
+        return NextResponse.json(
+          { success: false, error: "Failed to persist admin credentials to server database" },
+          { status: 500 }
+        );
+      }
       return NextResponse.json({ success: true, updatedAt: fullData.updatedAt });
     }
 
@@ -278,7 +328,17 @@ export async function POST(req: NextRequest) {
     }
 
     fullData.updatedAt = new Date().toISOString();
-    await saveFullDatabase(fullData);
+    const persisted = await saveFullDatabase(fullData);
+    if (!persisted) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            "Server database write failed: neither Cloudflare KV, R2, nor writable disk succeeded.",
+        },
+        { status: 500 }
+      );
+    }
 
     return NextResponse.json(
       {

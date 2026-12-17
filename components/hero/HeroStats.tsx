@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useI18n } from "@/lib/i18n/context";
 import { store } from "@/lib/data/store";
+import { getLocalStartOfDayMs } from "@/lib/utils/dateUtils";
 import { BookOpen, Video, Users, Globe, Calendar, Clock, Sparkles } from "lucide-react";
 
 export const HeroStats: React.FC = () => {
@@ -26,7 +27,14 @@ export const HeroStats: React.FC = () => {
     if (!nextEvent || !mounted) return;
 
     const calculateTime = () => {
-      const difference = new Date(nextEvent.startAt).getTime() - new Date().getTime();
+      if (nextEvent.status === "live") {
+        setTimeLeft(null);
+        return;
+      }
+      const startMs =
+        getLocalStartOfDayMs(nextEvent.startAt) ??
+        new Date(nextEvent.startAt).getTime();
+      const difference = startMs - Date.now();
       if (difference <= 0) {
         setTimeLeft(null);
         return;

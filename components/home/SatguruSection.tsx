@@ -144,8 +144,8 @@ export const SatguruSection: React.FC = () => {
             {/* Sacred Pull-Quote */}
             <blockquote className="font-heading italic text-base sm:text-lg text-kumkum-dk border-l-4 border-gold-400 pl-4 py-1 my-4 bg-gold-50/50 rounded-r-xl">
               {isEn
-                ? "“May I fill the world with cool peace and joy”"
-                : "“सुख शीतल करू संसार”"}
+                ? "“May I fill the world with cool peace and joy · Through love and service you shall cross over”"
+                : "“सुख शीतल करू संसार · प्रेम सेवा से पाओगे पार”"}
             </blockquote>
 
             {/* Action Buttons */}

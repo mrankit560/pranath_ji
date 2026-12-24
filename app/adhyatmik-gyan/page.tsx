@@ -291,7 +291,7 @@ export default function AdhyatmikGyanPage() {
               if (isHtml) {
                 return (
                   <div
-                    className="prose max-w-none text-sm sm:text-base text-ink/90 leading-relaxed font-devanagari prose-headings:font-spiritual-heading prose-headings:text-kumkum-dk prose-blockquote:border-l-4 prose-blockquote:border-gold-400 prose-blockquote:bg-gold-50/40 prose-blockquote:py-2 prose-blockquote:px-4 prose-blockquote:rounded-r-xl prose-a:text-gold-700 prose-a:underline"
+                    className="rich-text-content max-w-none text-sm sm:text-base text-ink/90 leading-relaxed"
                     dangerouslySetInnerHTML={{ __html: content }}
                   />
                 );

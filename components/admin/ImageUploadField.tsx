@@ -173,8 +173,10 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
             accept="image/png, image/jpeg, image/webp, image/gif, image/svg+xml"
             className="hidden"
             onChange={(e) => {
-              if (e.target.files && e.target.files[0]) {
-                handleFileUpload(e.target.files[0]);
+              const selectedFile = e.target.files?.[0];
+              e.target.value = "";
+              if (selectedFile) {
+                handleFileUpload(selectedFile);
               }
             }}
           />

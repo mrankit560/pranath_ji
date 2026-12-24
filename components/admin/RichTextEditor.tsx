@@ -1,14 +1,11 @@
 "use client";
 
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
   Bold,
   Italic,
   Underline,
   Strikethrough,
-  Heading1,
-  Heading2,
-  Heading3,
   AlignLeft,
   AlignCenter,
   AlignRight,
@@ -26,7 +23,6 @@ import {
   Minimize2,
   Eraser,
   Upload,
-  ExternalLink,
   X,
   Palette,
   Highlighter,
@@ -40,6 +36,28 @@ interface RichTextEditorProps {
   minHeight?: string;
 }
 
+function escapeHtmlAttr(input: string): string {
+  return input
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function normalizeSafeUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^(javascript|vbscript|data):/i.test(trimmed)) return null;
+  if (
+    trimmed.startsWith("/") ||
+    trimmed.startsWith("#") ||
+    /^(https?:\/\/|mailto:|tel:)/i.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  return `https://${trimmed}`;
+}
+
 export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   value,
   onChange,
@@ -51,16 +69,37 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
 
   const editorRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
 
   const [isSourceMode, setIsSourceMode] = useState(false);
-  const [sourceCode, setSourceCode] = useState(value);
+  const [sourceCode, setSourceCode] = useState(value || "");
   const [isFullscreen, setIsFullscreen] = useState(false);
+
+  // Dropdown state (click-based so touch & mouse work without hover gaps)
+  const [openMenu, setOpenMenu] = useState<"textColor" | "highlight" | null>(null);
+
+  // Live toolbar state reflecting cursor position
+  const [currentBlock, setCurrentBlock] = useState<"p" | "h1" | "h2" | "h3">("p");
+  const [activeFormats, setActiveFormats] = useState({
+    bold: false,
+    italic: false,
+    underline: false,
+    strikeThrough: false,
+    blockquote: false,
+    insertUnorderedList: false,
+    insertOrderedList: false,
+    justifyLeft: false,
+    justifyCenter: false,
+    justifyRight: false,
+    justifyFull: false,
+  });
 
   // Link dialog state
   const [showLinkModal, setShowLinkModal] = useState(false);
   const [linkUrl, setLinkUrl] = useState("");
   const [linkText, setLinkText] = useState("");
   const [linkOpenNewTab, setLinkOpenNewTab] = useState(true);
+  const [linkError, setLinkError] = useState<string | null>(null);
 
   // Image dialog state
   const [showImageModal, setShowImageModal] = useState(false);
@@ -72,77 +111,157 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   // Saved range for modal insertions
   const savedSelection = useRef<Range | null>(null);
 
+  const refreshToolbarState = useCallback(() => {
+    if (isSourceMode || typeof document === "undefined") return;
+    const editor = editorRef.current;
+    const sel = window.getSelection();
+    if (!editor || !sel || sel.rangeCount === 0) return;
+    if (!editor.contains(sel.anchorNode)) return;
+
+    try {
+      const rawBlock = (document.queryCommandValue("formatBlock") || "p")
+        .toLowerCase()
+        .replace(/[<>]/g, "");
+      if (rawBlock === "h1" || rawBlock === "h2" || rawBlock === "h3") {
+        setCurrentBlock(rawBlock);
+      } else {
+        setCurrentBlock("p");
+      }
+
+      setActiveFormats({
+        bold: document.queryCommandState("bold"),
+        italic: document.queryCommandState("italic"),
+        underline: document.queryCommandState("underline"),
+        strikeThrough: document.queryCommandState("strikeThrough"),
+        blockquote: rawBlock === "blockquote",
+        insertUnorderedList: document.queryCommandState("insertUnorderedList"),
+        insertOrderedList: document.queryCommandState("insertOrderedList"),
+        justifyLeft: document.queryCommandState("justifyLeft"),
+        justifyCenter: document.queryCommandState("justifyCenter"),
+        justifyRight: document.queryCommandState("justifyRight"),
+        justifyFull: document.queryCommandState("justifyFull"),
+      });
+    } catch {
+      // Ignore browser command-state exceptions on detached selections
+    }
+  }, [isSourceMode]);
+
   // Sync external value with editor content
   useEffect(() => {
     if (editorRef.current && !isSourceMode) {
-      if (editorRef.current.innerHTML !== value) {
+      if (editorRef.current.innerHTML !== (value || "")) {
         editorRef.current.innerHTML = value || "";
       }
     }
     setSourceCode(value || "");
   }, [value, isSourceMode]);
 
-  // Execute standard formatting commands
-  const executeCommand = (command: string, arg: string | undefined = undefined) => {
-    if (editorRef.current) {
-      editorRef.current.focus();
-      document.execCommand(command, false, arg);
-      handleContentChange();
-    }
-  };
+  // Close color dropdowns on outside click or Escape
+  useEffect(() => {
+    const handleDocMouseDown = (e: MouseEvent) => {
+      if (toolbarRef.current && !toolbarRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+      }
+    };
+    const handleSelectionChange = () => refreshToolbarState();
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpenMenu(null);
+      }
+    };
+    document.addEventListener("mousedown", handleDocMouseDown);
+    document.addEventListener("selectionchange", handleSelectionChange);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleDocMouseDown);
+      document.removeEventListener("selectionchange", handleSelectionChange);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [refreshToolbarState]);
 
   const handleContentChange = () => {
     if (editorRef.current) {
       const html = editorRef.current.innerHTML;
-      onChange(html);
-      setSourceCode(html);
+      const cleaned = html === "<br>" || html === "<p><br></p>" ? "" : html;
+      onChange(cleaned);
+      setSourceCode(cleaned);
+      refreshToolbarState();
     }
+  };
+
+  // Execute standard formatting commands while keeping focus/selection intact
+  const executeCommand = (command: string, arg: string | undefined = undefined) => {
+    if (isSourceMode || !editorRef.current) return;
+    editorRef.current.focus();
+    document.execCommand(command, false, arg);
+    handleContentChange();
+  };
+
+  const toggleBlockquote = () => {
+    if (isSourceMode || !editorRef.current) return;
+    editorRef.current.focus();
+    const rawBlock = (document.queryCommandValue("formatBlock") || "")
+      .toLowerCase()
+      .replace(/[<>]/g, "");
+    document.execCommand("formatBlock", false, rawBlock === "blockquote" ? "<p>" : "<blockquote>");
+    handleContentChange();
   };
 
   const saveSelection = () => {
     const sel = window.getSelection();
-    if (sel && sel.rangeCount > 0) {
+    const editor = editorRef.current;
+    if (sel && sel.rangeCount > 0 && editor && editor.contains(sel.getRangeAt(0).commonAncestorContainer)) {
       savedSelection.current = sel.getRangeAt(0).cloneRange();
+    } else {
+      savedSelection.current = null;
     }
   };
 
-  const restoreSelection = () => {
-    if (savedSelection.current) {
-      const sel = window.getSelection();
-      if (sel) {
-        sel.removeAllRanges();
-        sel.addRange(savedSelection.current);
-      }
+  const restoreSelectionOrEnd = () => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    editor.focus();
+    const sel = window.getSelection();
+    if (!sel) return;
+    sel.removeAllRanges();
+    if (savedSelection.current && editor.contains(savedSelection.current.commonAncestorContainer)) {
+      sel.addRange(savedSelection.current);
+    } else {
+      const range = document.createRange();
+      range.selectNodeContents(editor);
+      range.collapse(false);
+      sel.addRange(range);
     }
   };
 
   // Open Link Dialog
   const openLinkDialog = () => {
+    if (isSourceMode) return;
     saveSelection();
     const sel = window.getSelection();
     const selected = sel ? sel.toString() : "";
     setLinkText(selected);
     setLinkUrl("");
+    setLinkError(null);
+    setOpenMenu(null);
     setShowLinkModal(true);
   };
 
   // Insert Link
   const handleInsertLink = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!linkUrl) return;
+    const safeUrl = normalizeSafeUrl(linkUrl);
+    if (!safeUrl) {
+      setLinkError(isEn ? "Please enter a valid http/https/relative URL." : "कृपया एक मान्य वेब लिंक (URL) दर्ज करें।");
+      return;
+    }
 
-    restoreSelection();
-    editorRef.current?.focus();
-
-    const url = linkUrl.startsWith("http://") || linkUrl.startsWith("https://")
-      ? linkUrl
-      : `https://${linkUrl}`;
-
-    const anchorHtml = `<a href="${url}" ${
-      linkOpenNewTab ? 'target="_blank" rel="noopener noreferrer"' : ""
-    } class="text-gold-700 underline font-semibold hover:text-gold-900">${
-      linkText || url
-    }</a>`;
+    restoreSelectionOrEnd();
+    const isExternal = /^https?:\/\//i.test(safeUrl);
+    const label = escapeHtmlAttr(linkText.trim() || safeUrl);
+    const anchorHtml = `<a href="${escapeHtmlAttr(safeUrl)}"${
+      linkOpenNewTab && isExternal ? ' target="_blank" rel="noopener noreferrer"' : ""
+    } class="text-gold-700 underline font-semibold hover:text-kumkum-dk">${label}</a>`;
 
     document.execCommand("insertHTML", false, anchorHtml);
     handleContentChange();
@@ -151,16 +270,19 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
 
   // Open Image Dialog
   const openImageDialog = () => {
+    if (isSourceMode) return;
     saveSelection();
     setImageUrl("");
     setImageCaption("");
     setUploadError(null);
+    setOpenMenu(null);
     setShowImageModal(true);
   };
 
   // Upload image to Cloudflare R2 through /api/upload
   const handleImageFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
 
     if (!file.type.startsWith("image/")) {
@@ -192,7 +314,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
       } else {
         setUploadError(data.error || (isEn ? "Upload failed. Please try again." : "अपलोड विफल रहा। पुनः प्रयास करें।"));
       }
-    } catch (err: any) {
+    } catch {
       setUploadError(isEn ? "Network error while uploading." : "फोटो अपलोड में नेटवर्क त्रुटि।");
     } finally {
       setIsUploadingImage(false);
@@ -202,18 +324,19 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   // Insert Image into Editor Content
   const handleInsertImage = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!imageUrl) return;
+    const safeUrl = normalizeSafeUrl(imageUrl);
+    if (!safeUrl) {
+      setUploadError(isEn ? "Please select or paste a valid image URL." : "कृपया एक मान्य फोटो लिंक या फ़ाइल चुनें।");
+      return;
+    }
 
-    restoreSelection();
-    editorRef.current?.focus();
-
-    const figureHtml = `
-      <figure class="my-6 text-center">
-        <img src="${imageUrl}" alt="${imageCaption || "Article image"}" class="rounded-2xl max-w-full mx-auto shadow-lg border border-gold-400/30 object-cover max-h-[480px]" />
-        ${imageCaption ? `<figcaption class="text-xs text-ink/60 mt-2 italic font-spiritual-heading">${imageCaption}</figcaption>` : ""}
-      </figure>
-      <p><br></p>
-    `;
+    restoreSelectionOrEnd();
+    const safeCaption = imageCaption.trim() ? escapeHtmlAttr(imageCaption.trim()) : "";
+    const figureHtml = `<figure class="my-6 text-center"><img src="${escapeHtmlAttr(safeUrl)}" alt="${
+      safeCaption || "Article image"
+    }" class="rounded-2xl max-w-full mx-auto shadow-lg border border-gold-400/30 object-contain max-h-[520px]" />${
+      safeCaption ? `<figcaption class="text-xs text-ink/60 mt-2 italic">${safeCaption}</figcaption>` : ""
+    }</figure><p><br></p>`;
 
     document.execCommand("insertHTML", false, figureHtml);
     handleContentChange();
@@ -228,38 +351,40 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   };
 
   const toggleSourceMode = () => {
+    setOpenMenu(null);
     if (isSourceMode) {
-      // Switching from code to visual editor
+      onChange(sourceCode);
       setIsSourceMode(false);
-      setTimeout(() => {
-        if (editorRef.current) {
-          editorRef.current.innerHTML = sourceCode;
-          editorRef.current.focus();
-        }
-      }, 50);
     } else {
-      // Switching from visual to code editor
+      const latest = editorRef.current ? editorRef.current.innerHTML : sourceCode;
+      setSourceCode(latest);
       setIsSourceMode(true);
     }
   };
 
   // Colors Palette
   const textColors = [
-    { label: "Default", color: "inherit" },
-    { label: "Gold", color: "#A8801A" },
-    { label: "Deep Maroon", color: "#6A141A" },
-    { label: "Amber", color: "#D97706" },
-    { label: "Emerald", color: "#059669" },
-    { label: "Charcoal", color: "#2B2824" },
+    { label: isEn ? "Default Ink" : "सामान्य रंग", color: "#2B2620" },
+    { label: isEn ? "Gold" : "सुनहरा", color: "#876612" },
+    { label: isEn ? "Deep Maroon" : "सिन्दूरी लाल", color: "#7E1319" },
+    { label: isEn ? "Amber" : "केसरी", color: "#D97706" },
+    { label: isEn ? "Emerald" : "हरा", color: "#059669" },
   ];
 
   const highlightColors = [
-    { label: "None", color: "transparent" },
-    { label: "Soft Gold", color: "#FEF3C7" },
-    { label: "Soft Rose", color: "#FFE4E6" },
-    { label: "Soft Mint", color: "#D1FAE5" },
-    { label: "Soft Cream", color: "#FDF8ED" },
+    { label: isEn ? "Remove Highlight" : "हाइलाइट हटाएं", color: "transparent" },
+    { label: isEn ? "Soft Gold" : "हल्का सुनहरा", color: "#FEF3C7" },
+    { label: isEn ? "Soft Rose" : "हल्का गुलाबी", color: "#FFE4E6" },
+    { label: isEn ? "Soft Mint" : "हल्का हरा", color: "#D1FAE5" },
+    { label: isEn ? "Soft Cream" : "क्रीम", color: "#FAF1DA" },
   ];
+
+  const btnCls = (active = false) =>
+    `p-1.5 rounded-lg transition-colors disabled:opacity-35 disabled:pointer-events-none ${
+      active
+        ? "bg-gold-500/25 text-kumkum-dk ring-1 ring-gold-400/60"
+        : "text-ink/75 hover:bg-gold-500/15 hover:text-gold-800"
+    }`;
 
   return (
     <div
@@ -267,22 +392,29 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
         isFullscreen ? "fixed inset-4 z-50 flex flex-col shadow-2xl bg-surface" : "relative"
       }`}
     >
-      {/* Google Docs / Wordpad Style Command Toolbar */}
-      <div className="bg-surface-2/95 border-b border-line p-2 sm:p-2.5 flex flex-wrap items-center gap-1 sm:gap-1.5 backdrop-blur-md">
+      {/* Google Docs / WordPad Style Command Toolbar */}
+      <div
+        ref={toolbarRef}
+        className="bg-surface-2/95 border-b border-line p-2 sm:p-2.5 flex flex-wrap items-center gap-1 sm:gap-1.5 backdrop-blur-md"
+      >
         {/* Undo / Redo */}
         <div className="flex items-center border-r border-line pr-1.5 mr-0.5">
           <button
             type="button"
+            disabled={isSourceMode}
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => executeCommand("undo")}
-            className="p-1.5 rounded-lg text-ink/75 hover:bg-gold-500/15 hover:text-gold-800 transition-colors"
+            className={btnCls()}
             title="Undo (Ctrl+Z)"
           >
             <Undo2 className="w-4 h-4" />
           </button>
           <button
             type="button"
+            disabled={isSourceMode}
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => executeCommand("redo")}
-            className="p-1.5 rounded-lg text-ink/75 hover:bg-gold-500/15 hover:text-gold-800 transition-colors"
+            className={btnCls()}
             title="Redo (Ctrl+Y)"
           >
             <Redo2 className="w-4 h-4" />
@@ -292,16 +424,14 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
         {/* Headings Selector */}
         <div className="flex items-center border-r border-line pr-1.5 mr-0.5">
           <select
+            disabled={isSourceMode}
+            value={currentBlock}
             onChange={(e) => {
-              const val = e.target.value;
-              if (val === "p") {
-                executeCommand("formatBlock", "<p>");
-              } else {
-                executeCommand("formatBlock", `<${val}>`);
-              }
+              const val = e.target.value as "p" | "h1" | "h2" | "h3";
+              setCurrentBlock(val);
+              executeCommand("formatBlock", `<${val}>`);
             }}
-            defaultValue="p"
-            className="h-8 px-2 rounded-lg bg-field border border-line text-xs font-semibold text-ink focus:outline-none focus:border-gold-400"
+            className="h-8 px-2 rounded-lg bg-field border border-line text-xs font-semibold text-ink focus:outline-none focus:border-gold-400 disabled:opacity-40"
             title="Paragraph / Headings"
           >
             <option value="p">{isEn ? "Paragraph" : "सामान्य पाठ्य"}</option>
@@ -315,32 +445,40 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
         <div className="flex items-center border-r border-line pr-1.5 mr-0.5">
           <button
             type="button"
+            disabled={isSourceMode}
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => executeCommand("bold")}
-            className="p-1.5 rounded-lg text-ink/75 hover:bg-gold-500/15 hover:text-gold-800 transition-colors font-bold"
+            className={btnCls(activeFormats.bold)}
             title="Bold (Ctrl+B)"
           >
             <Bold className="w-4 h-4" />
           </button>
           <button
             type="button"
+            disabled={isSourceMode}
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => executeCommand("italic")}
-            className="p-1.5 rounded-lg text-ink/75 hover:bg-gold-500/15 hover:text-gold-800 transition-colors italic"
+            className={btnCls(activeFormats.italic)}
             title="Italic (Ctrl+I)"
           >
             <Italic className="w-4 h-4" />
           </button>
           <button
             type="button"
+            disabled={isSourceMode}
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => executeCommand("underline")}
-            className="p-1.5 rounded-lg text-ink/75 hover:bg-gold-500/15 hover:text-gold-800 transition-colors underline"
+            className={btnCls(activeFormats.underline)}
             title="Underline (Ctrl+U)"
           >
             <Underline className="w-4 h-4" />
           </button>
           <button
             type="button"
+            disabled={isSourceMode}
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => executeCommand("strikeThrough")}
-            className="p-1.5 rounded-lg text-ink/75 hover:bg-gold-500/15 hover:text-gold-800 transition-colors"
+            className={btnCls(activeFormats.strikeThrough)}
             title="Strikethrough"
           >
             <Strikethrough className="w-4 h-4" />
@@ -348,85 +486,111 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
         </div>
 
         {/* Text Color Dropdown */}
-        <div className="flex items-center border-r border-line pr-1.5 mr-0.5 relative group">
+        <div className="flex items-center border-r border-line pr-1.5 mr-0.5 relative">
           <button
             type="button"
-            className="p-1.5 rounded-lg text-ink/75 hover:bg-gold-500/15 hover:text-gold-800 transition-colors flex items-center gap-1"
+            disabled={isSourceMode}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => setOpenMenu(openMenu === "textColor" ? null : "textColor")}
+            className={btnCls(openMenu === "textColor")}
             title="Text Color"
           >
             <Palette className="w-4 h-4 text-gold-700" />
           </button>
-          <div className="absolute top-full left-0 mt-1 hidden group-hover:flex flex-col bg-surface border border-line rounded-xl shadow-xl p-1.5 z-30 min-w-[130px]">
-            <span className="text-[10px] font-bold text-ink/60 px-2 py-0.5 uppercase">Text Color</span>
-            {textColors.map((c) => (
-              <button
-                key={c.label}
-                type="button"
-                onClick={() => executeCommand("foreColor", c.color)}
-                className="flex items-center gap-2 px-2 py-1 rounded-lg text-xs hover:bg-gold-500/15 text-left"
-              >
-                <span className="w-3.5 h-3.5 rounded-full border border-line" style={{ backgroundColor: c.color }} />
-                <span>{c.label}</span>
-              </button>
-            ))}
-          </div>
+          {openMenu === "textColor" && !isSourceMode && (
+            <div className="absolute top-full left-0 mt-1 flex flex-col bg-surface border border-line rounded-xl shadow-xl p-1.5 z-30 min-w-[140px]">
+              <span className="text-[10px] font-bold text-ink/60 px-2 py-0.5 uppercase">Text Color</span>
+              {textColors.map((c) => (
+                <button
+                  key={c.label}
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    executeCommand("foreColor", c.color);
+                    setOpenMenu(null);
+                  }}
+                  className="flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs hover:bg-gold-500/15 text-left"
+                >
+                  <span className="w-3.5 h-3.5 rounded-full border border-line" style={{ backgroundColor: c.color }} />
+                  <span>{c.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Text Highlight Dropdown */}
-        <div className="flex items-center border-r border-line pr-1.5 mr-0.5 relative group">
+        <div className="flex items-center border-r border-line pr-1.5 mr-0.5 relative">
           <button
             type="button"
-            className="p-1.5 rounded-lg text-ink/75 hover:bg-gold-500/15 hover:text-gold-800 transition-colors flex items-center gap-1"
+            disabled={isSourceMode}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => setOpenMenu(openMenu === "highlight" ? null : "highlight")}
+            className={btnCls(openMenu === "highlight")}
             title="Highlight Background Color"
           >
             <Highlighter className="w-4 h-4 text-amber-600" />
           </button>
-          <div className="absolute top-full left-0 mt-1 hidden group-hover:flex flex-col bg-surface border border-line rounded-xl shadow-xl p-1.5 z-30 min-w-[130px]">
-            <span className="text-[10px] font-bold text-ink/60 px-2 py-0.5 uppercase">Highlight</span>
-            {highlightColors.map((c) => (
-              <button
-                key={c.label}
-                type="button"
-                onClick={() => executeCommand("hiliteColor", c.color)}
-                className="flex items-center gap-2 px-2 py-1 rounded-lg text-xs hover:bg-gold-500/15 text-left"
-              >
-                <span className="w-3.5 h-3.5 rounded border border-line" style={{ backgroundColor: c.color }} />
-                <span>{c.label}</span>
-              </button>
-            ))}
-          </div>
+          {openMenu === "highlight" && !isSourceMode && (
+            <div className="absolute top-full left-0 mt-1 flex flex-col bg-surface border border-line rounded-xl shadow-xl p-1.5 z-30 min-w-[145px]">
+              <span className="text-[10px] font-bold text-ink/60 px-2 py-0.5 uppercase">Highlight</span>
+              {highlightColors.map((c) => (
+                <button
+                  key={c.label}
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    executeCommand("hiliteColor", c.color);
+                    setOpenMenu(null);
+                  }}
+                  className="flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs hover:bg-gold-500/15 text-left"
+                >
+                  <span className="w-3.5 h-3.5 rounded border border-line" style={{ backgroundColor: c.color }} />
+                  <span>{c.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Text Alignment */}
         <div className="flex items-center border-r border-line pr-1.5 mr-0.5">
           <button
             type="button"
+            disabled={isSourceMode}
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => executeCommand("justifyLeft")}
-            className="p-1.5 rounded-lg text-ink/75 hover:bg-gold-500/15 hover:text-gold-800 transition-colors"
+            className={btnCls(activeFormats.justifyLeft)}
             title="Align Left"
           >
             <AlignLeft className="w-4 h-4" />
           </button>
           <button
             type="button"
+            disabled={isSourceMode}
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => executeCommand("justifyCenter")}
-            className="p-1.5 rounded-lg text-ink/75 hover:bg-gold-500/15 hover:text-gold-800 transition-colors"
+            className={btnCls(activeFormats.justifyCenter)}
             title="Align Center"
           >
             <AlignCenter className="w-4 h-4" />
           </button>
           <button
             type="button"
+            disabled={isSourceMode}
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => executeCommand("justifyRight")}
-            className="p-1.5 rounded-lg text-ink/75 hover:bg-gold-500/15 hover:text-gold-800 transition-colors"
+            className={btnCls(activeFormats.justifyRight)}
             title="Align Right"
           >
             <AlignRight className="w-4 h-4" />
           </button>
           <button
             type="button"
+            disabled={isSourceMode}
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => executeCommand("justifyFull")}
-            className="p-1.5 rounded-lg text-ink/75 hover:bg-gold-500/15 hover:text-gold-800 transition-colors"
+            className={btnCls(activeFormats.justifyFull)}
             title="Justify"
           >
             <AlignJustify className="w-4 h-4" />
@@ -437,34 +601,40 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
         <div className="flex items-center border-r border-line pr-1.5 mr-0.5">
           <button
             type="button"
+            disabled={isSourceMode}
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => executeCommand("insertUnorderedList")}
-            className="p-1.5 rounded-lg text-ink/75 hover:bg-gold-500/15 hover:text-gold-800 transition-colors"
+            className={btnCls(activeFormats.insertUnorderedList)}
             title="Bullet List"
           >
             <List className="w-4 h-4" />
           </button>
           <button
             type="button"
+            disabled={isSourceMode}
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => executeCommand("insertOrderedList")}
-            className="p-1.5 rounded-lg text-ink/75 hover:bg-gold-500/15 hover:text-gold-800 transition-colors"
+            className={btnCls(activeFormats.insertOrderedList)}
             title="Numbered List"
           >
             <ListOrdered className="w-4 h-4" />
           </button>
           <button
             type="button"
-            onClick={() => {
-              executeCommand("formatBlock", "<blockquote>");
-            }}
-            className="p-1.5 rounded-lg text-ink/75 hover:bg-gold-500/15 hover:text-gold-800 transition-colors"
-            title="Spiritual Quote / Blockquote"
+            disabled={isSourceMode}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={toggleBlockquote}
+            className={btnCls(activeFormats.blockquote)}
+            title="Spiritual Quote / Blockquote (Toggle)"
           >
             <Quote className="w-4 h-4" />
           </button>
           <button
             type="button"
+            disabled={isSourceMode}
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => executeCommand("insertHorizontalRule")}
-            className="p-1.5 rounded-lg text-ink/75 hover:bg-gold-500/15 hover:text-gold-800 transition-colors"
+            className={btnCls()}
             title="Horizontal Divider"
           >
             <Minus className="w-4 h-4" />
@@ -475,8 +645,10 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
         <div className="flex items-center border-r border-line pr-1.5 mr-0.5">
           <button
             type="button"
+            disabled={isSourceMode}
+            onMouseDown={(e) => e.preventDefault()}
             onClick={openLinkDialog}
-            className="p-1.5 rounded-lg text-ink/75 hover:bg-gold-500/15 hover:text-gold-800 transition-colors flex items-center gap-1"
+            className={`${btnCls()} flex items-center gap-1`}
             title="Insert Hyperlink"
           >
             <LinkIcon className="w-4 h-4 text-gold-700" />
@@ -484,8 +656,10 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
           </button>
           <button
             type="button"
+            disabled={isSourceMode}
+            onMouseDown={(e) => e.preventDefault()}
             onClick={openImageDialog}
-            className="p-1.5 rounded-lg text-ink/75 hover:bg-gold-500/15 hover:text-gold-800 transition-colors flex items-center gap-1"
+            className={`${btnCls()} flex items-center gap-1`}
             title="Insert Image (Upload or URL)"
           >
             <ImageIcon className="w-4 h-4 text-emerald-600" />
@@ -496,8 +670,13 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
         {/* Clear Format */}
         <button
           type="button"
-          onClick={() => executeCommand("removeFormat")}
-          className="p-1.5 rounded-lg text-ink/75 hover:bg-gold-500/15 hover:text-gold-800 transition-colors"
+          disabled={isSourceMode}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            executeCommand("removeFormat");
+            executeCommand("formatBlock", "<p>");
+          }}
+          className={btnCls()}
           title="Clear Formatting"
         >
           <Eraser className="w-4 h-4" />
@@ -522,7 +701,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
           <button
             type="button"
             onClick={() => setIsFullscreen(!isFullscreen)}
-            className="p-1.5 rounded-lg text-ink/75 hover:bg-gold-500/15 hover:text-gold-800 transition-colors"
+            className={btnCls()}
             title={isFullscreen ? "Exit Fullscreen" : "Fullscreen Writing Mode"}
           >
             {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
@@ -536,16 +715,19 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
           value={sourceCode}
           onChange={handleSourceChange}
           placeholder="Enter raw HTML code here..."
-          className="w-full p-4 font-mono text-xs bg-surface-sunk text-ink focus:outline-none resize-y border-none"
+          className="w-full p-4 font-mono text-xs bg-surface-sunk text-ink focus:outline-none resize-y border-none flex-1"
           style={{ minHeight: isFullscreen ? "calc(100vh - 120px)" : minHeight }}
         />
       ) : (
         <div
           ref={editorRef}
           contentEditable
+          suppressContentEditableWarning
           onInput={handleContentChange}
           onBlur={handleContentChange}
-          className="p-5 sm:p-6 text-sm sm:text-base text-ink focus:outline-none overflow-y-auto font-devanagari prose prose-headings:font-spiritual-heading prose-headings:text-kumkum-dk prose-p:leading-relaxed prose-a:text-gold-700 prose-blockquote:border-l-4 prose-blockquote:border-gold-400 prose-blockquote:bg-gold-50/50 prose-blockquote:py-1 prose-blockquote:px-4 prose-blockquote:rounded-r-xl max-w-none"
+          onMouseUp={refreshToolbarState}
+          onKeyUp={refreshToolbarState}
+          className="rich-text-content rich-text-editor-body p-5 sm:p-6 text-sm sm:text-base text-ink focus:outline-none overflow-y-auto max-w-none flex-1"
           style={{ minHeight: isFullscreen ? "calc(100vh - 120px)" : minHeight }}
           data-placeholder={placeholder}
         />
@@ -554,10 +736,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
       {/* Hyperlink Dialog Modal */}
       {showLinkModal && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fade-in">
-          <form
-            onSubmit={handleInsertLink}
-            className="w-full max-w-md bg-surface border-2 border-gold-400/50 rounded-2xl p-5 shadow-2xl space-y-4"
-          >
+          <div className="w-full max-w-md bg-surface border-2 border-gold-400/50 rounded-2xl p-5 shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-2 border-b border-line">
               <h4 className="text-sm font-bold text-gold-700 flex items-center gap-1.5">
                 <LinkIcon className="w-4 h-4" />
@@ -572,6 +751,12 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
               </button>
             </div>
 
+            {linkError && (
+              <div className="p-2.5 rounded-xl bg-red-500/15 border border-red-400 text-xs text-red-700">
+                {linkError}
+              </div>
+            )}
+
             <div className="space-y-3">
               <div>
                 <label className="block text-xs font-semibold text-ink/80 mb-1">
@@ -579,10 +764,18 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
                 </label>
                 <input
                   type="text"
-                  required
                   value={linkUrl}
-                  onChange={(e) => setLinkUrl(e.target.value)}
-                  placeholder="https://example.com"
+                  onChange={(e) => {
+                    setLinkError(null);
+                    setLinkUrl(e.target.value);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleInsertLink(e);
+                    }
+                  }}
+                  placeholder="https://example.com or /library"
                   className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none"
                 />
               </div>
@@ -620,23 +813,21 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
                 {isEn ? "Cancel" : "रद्द करें"}
               </button>
               <button
-                type="submit"
+                type="button"
+                onClick={handleInsertLink}
                 className="px-5 py-2 rounded-xl bg-gold-gradient text-on-gold font-bold text-xs shadow-gold-sm"
               >
                 {isEn ? "Insert Link" : "लिंक जोड़ें"}
               </button>
             </div>
-          </form>
+          </div>
         </div>
       )}
 
       {/* Image Dialog Modal (Cloudflare R2 Upload or URL) */}
       {showImageModal && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fade-in">
-          <form
-            onSubmit={handleInsertImage}
-            className="w-full max-w-lg bg-surface border-2 border-gold-400/50 rounded-2xl p-5 shadow-2xl space-y-4"
-          >
+          <div className="w-full max-w-lg bg-surface border-2 border-gold-400/50 rounded-2xl p-5 shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-2 border-b border-line">
               <h4 className="text-sm font-bold text-gold-700 flex items-center gap-1.5">
                 <ImageIcon className="w-4 h-4 text-emerald-600" />
@@ -699,7 +890,10 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
                 <input
                   type="text"
                   value={imageUrl}
-                  onChange={(e) => setImageUrl(e.target.value)}
+                  onChange={(e) => {
+                    setUploadError(null);
+                    setImageUrl(e.target.value);
+                  }}
                   placeholder="https://example.com/photo.jpg"
                   className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none"
                 />
@@ -709,7 +903,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
               {imageUrl && (
                 <div className="relative aspect-video w-full rounded-xl overflow-hidden border border-line bg-surface-sunk">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={imageUrl} alt="Preview" className="w-full h-full object-cover" />
+                  <img src={imageUrl} alt="Preview" className="w-full h-full object-contain" />
                 </div>
               )}
 
@@ -722,6 +916,12 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
                   type="text"
                   value={imageCaption}
                   onChange={(e) => setImageCaption(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      if (imageUrl && !isUploadingImage) handleInsertImage(e);
+                    }
+                  }}
                   placeholder={isEn ? "e.g. Mahamati Shri Prannath Ji temple darshan" : "उदा. साढौली धाम साधन कुटीर दर्शन"}
                   className="w-full p-2.5 rounded-xl bg-field border border-line text-xs text-ink focus:border-gold-400 focus:outline-none font-devanagari"
                 />
@@ -737,14 +937,15 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
                 {isEn ? "Cancel" : "रद्द करें"}
               </button>
               <button
-                type="submit"
+                type="button"
                 disabled={!imageUrl || isUploadingImage}
+                onClick={handleInsertImage}
                 className="px-5 py-2 rounded-xl bg-gold-gradient text-on-gold font-bold text-xs shadow-gold-sm disabled:opacity-50"
               >
                 {isEn ? "Insert Photo" : "फोटो जोड़ें"}
               </button>
             </div>
-          </form>
+          </div>
         </div>
       )}
     </div>

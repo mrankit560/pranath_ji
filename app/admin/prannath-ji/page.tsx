@@ -43,6 +43,7 @@ export default function AdminPrannathJiPage() {
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastIsError, setToastIsError] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [deleteCandidate, setDeleteCandidate] = useState<Article | null>(null);
 
@@ -60,7 +61,8 @@ export default function AdminPrannathJiPage() {
     return () => unsub();
   }, []);
 
-  const showToast = (msg: string) => {
+  const showToast = (msg: string, isError = false) => {
+    setToastIsError(isError);
     setToastMessage(msg);
     setTimeout(() => {
       setToastMessage(null);
@@ -70,11 +72,11 @@ export default function AdminPrannathJiPage() {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.titleHi.trim()) {
-      showToast(isEn ? "Please enter a Hindi title." : "कृपया हिन्दी शीर्षक दर्ज करें।");
+      showToast(isEn ? "Please enter a Hindi title." : "कृपया हिन्दी शीर्षक दर्ज करें।", true);
       return;
     }
     if (!form.contentHi.trim()) {
-      showToast(isEn ? "Please write some Hindi content." : "कृपया हिन्दी लेख सामग्री दर्ज करें।");
+      showToast(isEn ? "Please write some Hindi content." : "कृपया हिन्दी लेख सामग्री दर्ज करें।", true);
       return;
     }
 
@@ -89,10 +91,14 @@ export default function AdminPrannathJiPage() {
     ).filter(Boolean);
 
     // Auto-generate card summary if empty
-    const plainTextHi = form.contentHi.replace(/<[^>]+>/g, "").trim();
-    const plainTextEn = form.contentEn.replace(/<[^>]+>/g, "").trim();
-    const autoSummaryHi = form.summaryHi.trim() || plainTextHi.slice(0, 160) + "...";
-    const autoSummaryEn = form.summaryEn.trim() || (plainTextEn ? plainTextEn.slice(0, 160) + "..." : "");
+    const plainTextHi = form.contentHi.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    const plainTextEn = form.contentEn.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    const autoSummaryHi =
+      form.summaryHi.trim() ||
+      (plainTextHi.length > 160 ? `${plainTextHi.slice(0, 160)}...` : plainTextHi);
+    const autoSummaryEn =
+      form.summaryEn.trim() ||
+      (plainTextEn.length > 160 ? `${plainTextEn.slice(0, 160)}...` : plainTextEn);
 
     let ok = false;
     if (editingId) {
@@ -117,7 +123,8 @@ export default function AdminPrannathJiPage() {
             : "✓ लेख सर्वर डेटाबेस में अपडेट हो गया!"
           : isEn
           ? "⚠️ Server database save failed!"
-          : "⚠️ सर्वर डेटाबेस में सेव नहीं हो सका!"
+          : "⚠️ सर्वर डेटाबेस में सेव नहीं हो सका!",
+        !ok
       );
       if (ok) setEditingId(null);
     } else {
@@ -144,7 +151,8 @@ export default function AdminPrannathJiPage() {
             : "✓ नया लेख सर्वर डेटाबेस में जुड़ गया!"
           : isEn
           ? "⚠️ Server database save failed!"
-          : "⚠️ सर्वर डेटाबेस में सेव नहीं हो सका!"
+          : "⚠️ सर्वर डेटाबेस में सेव नहीं हो सका!",
+        !ok
       );
     }
 
@@ -168,7 +176,7 @@ export default function AdminPrannathJiPage() {
       summaryEn: art.summaryEn || "",
       contentHi: art.contentHi || "",
       contentEn: art.contentEn || "",
-      featuredImage: art.featuredImage || "/assets/sadhauli-mandir.jpg",
+      featuredImage: art.featuredImage || "/assets/satguru-vani.jpg",
       author: art.author || "साढौली धाम शोध परिषद",
       category: "prannath-ji",
       subCategory: matchedSub,
@@ -195,7 +203,8 @@ export default function AdminPrannathJiPage() {
           : "✓ लेख सर्वर डेटाबेस से हटा दिया गया।"
         : isEn
         ? "⚠️ Failed to delete article from server database."
-        : "⚠️ सर्वर डेटाबेस से लेख हटाने में त्रुटि!"
+        : "⚠️ सर्वर डेटाबेस से लेख हटाने में त्रुटि!",
+      !ok
     );
   };
 
@@ -203,15 +212,37 @@ export default function AdminPrannathJiPage() {
     <div className="space-y-6 max-w-6xl">
       {/* Toast Notification Alert */}
       {toastMessage && (
-        <div className="fixed top-20 right-6 z-50 flex items-center gap-3 p-4 rounded-2xl bg-gradient-to-r from-emerald-100 to-surface-2 border-2 border-emerald-400 shadow-2xl animate-bounce-short">
-          <div className="w-8 h-8 rounded-full bg-emerald-500/20 text-emerald-700 flex items-center justify-center border border-emerald-400">
-            <CheckCircle className="w-5 h-5 text-emerald-700" />
+        <div
+          className={`fixed top-20 right-6 z-50 flex items-center gap-3 p-4 rounded-2xl border-2 shadow-2xl animate-bounce-short ${
+            toastIsError
+              ? "bg-gradient-to-r from-red-50 to-surface-2 border-red-400"
+              : "bg-gradient-to-r from-emerald-100 to-surface-2 border-emerald-400"
+          }`}
+        >
+          <div
+            className={`w-8 h-8 rounded-full flex items-center justify-center border ${
+              toastIsError
+                ? "bg-red-500/20 text-red-700 border-red-400"
+                : "bg-emerald-500/20 text-emerald-700 border-emerald-400"
+            }`}
+          >
+            {toastIsError ? (
+              <X className="w-5 h-5 text-red-700" />
+            ) : (
+              <CheckCircle className="w-5 h-5 text-emerald-700" />
+            )}
           </div>
           <div>
-            <div className="text-xs font-bold text-emerald-700">{isEn ? "Database Updated" : "डेटाबेस अपडेट"}</div>
+            <div className={`text-xs font-bold ${toastIsError ? "text-red-700" : "text-emerald-700"}`}>
+              {toastIsError ? (isEn ? "Action Needed" : "ध्यान दें") : isEn ? "Database Updated" : "डेटाबेस अपडेट"}
+            </div>
             <div className="text-xs text-ink font-medium">{toastMessage}</div>
           </div>
-          <button onClick={() => setToastMessage(null)} className="p-1 rounded-lg hover:bg-white/10 text-emerald-700 ml-2">
+          <button
+            type="button"
+            onClick={() => setToastMessage(null)}
+            className={`p-1 rounded-lg hover:bg-white/10 ml-2 ${toastIsError ? "text-red-700" : "text-emerald-700"}`}
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -501,7 +532,7 @@ export default function AdminPrannathJiPage() {
                 )}
 
                 <div
-                  className="prose max-w-none text-sm text-ink leading-relaxed font-devanagari py-2"
+                  className="rich-text-content max-w-none text-sm sm:text-base text-ink leading-relaxed py-2"
                   dangerouslySetInnerHTML={{
                     __html:
                       (activeTab === "hi" ? form.contentHi : form.contentEn) ||
@@ -513,6 +544,7 @@ export default function AdminPrannathJiPage() {
               <div>
                 {activeTab === "hi" ? (
                   <RichTextEditor
+                    key={`${editingId || "new"}-hi`}
                     value={form.contentHi}
                     onChange={(html) => setForm({ ...form, contentHi: html })}
                     placeholder="यहाँ विस्तृत आलेख लिखें... (हेडिंग्स, बोल्ड, इटैलिक, फोटो, कोट्स आदि जोड़ें)"
@@ -520,6 +552,7 @@ export default function AdminPrannathJiPage() {
                   />
                 ) : (
                   <RichTextEditor
+                    key={`${editingId || "new"}-en`}
                     value={form.contentEn}
                     onChange={(html) => setForm({ ...form, contentEn: html })}
                     placeholder="Write the full English article here..."
